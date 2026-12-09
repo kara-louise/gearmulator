@@ -1,5 +1,6 @@
 #include "JadeProcessor.h"
 
+#include "JadeAccessiblePanel.h"
 #include "JadeController.h"
 #include "JadePatchManager.h"
 #include "JadePluginEditorState.h"
@@ -58,6 +59,15 @@ namespace jadeJucePlugin
 			getConfig().setValue("disableTooltips", true);
 
 		setPatchManager(new PatchManager(*this));
+	}
+
+	juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor()
+	{
+#if JucePlugin_IsSynth
+		if (juce::SystemStats::getEnvironmentVariable("JADE_ACCESSIBLE_PANEL", "0") == "1")
+			return new AccessiblePanel(*this, static_cast<Controller&>(getController()));
+#endif
+		return Processor::createEditor();
 	}
 
 	jucePluginEditorLib::PluginEditorState* AudioPluginAudioProcessor::createEditorState()

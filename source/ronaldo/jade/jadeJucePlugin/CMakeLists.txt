@@ -6,6 +6,7 @@ set(SOURCES
 	parameterDescriptions_jade.json
 
 	JadeTypes.h
+	JadeAccessiblePanel.cpp  JadeAccessiblePanel.h
 	JadeController.cpp       JadeController.h
 	JadeEditor.cpp           JadeEditor.h
 	JadeEditorPanel.cpp
