@@ -15,7 +15,13 @@
 
 ## Jade accessibility development branch
 
-OpenAI Codex, an AI coding assistant, generated the accessibility changes on this branch under Kara Louise's direction. Kara identified the accessibility needs, chose the reference projects, and tested the Windows previews with NVDA and MIDI hardware. The commit author field shows the GitHub account used to publish the changes. Gearmulator and Jade are developed by The Usual Suspects and the upstream contributors.
+This is Kara Louise's independent development fork of [Gearmulator](https://github.com/dsp56300/gearmulator), home of [Jade](https://theusualsuspects.io/downloads/jade) by The Usual Suspects and the upstream contributors. The `jade-accessibility` branch adds a keyboard- and screen-reader-friendly front panel for the JD-990 emulator.
+
+OpenAI Codex, an AI coding assistant, generated the accessibility changes under Kara's direction. Kara identified the accessibility needs, chose the reference projects, and tested the Windows previews with NVDA and MIDI hardware. The interface draws on [Masonasons' TS Reborn fork](https://github.com/masonasons/ensoniq-ts-reborn), [HS2 Port](https://github.com/masonasons/hypersonic2-port) and Andre Louis's [Sound Canvas Bridge](https://github.com/OnjLouis/sound-canvas-bridge). Direct display speech uses [Prism](https://github.com/ethindp/prism) when included in the build.
+
+The current test target is the Windows standalone. Kara has confirmed keyboard entry, Audio/MIDI settings, MIDI playback with ASIO, direct LCD speech and automatic speech when opening the Wave page. VST3 accessibility and graphics-only LCD content still need work.
+
+The Gearmulator source is licensed under [GPL version 3](LICENSE.md). This development branch publishes source. Roland firmware and wave ROMs are supplied separately by the user.
 
 ## Low Level Emulation of classic VA synths & effects of the late 90s/2000s
 
