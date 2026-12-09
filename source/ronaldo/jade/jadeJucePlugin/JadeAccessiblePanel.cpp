@@ -331,6 +331,13 @@ namespace jadeJucePlugin
 			releaseShortcutButtons();
 			return;
 		}
+		if (_timer == announceDisplay && std::any_of(m_heldKeys.begin(), m_heldKeys.end(), [](int _code) { return _code != 0; }))
+		{
+			// A held combination can change pages on release. Keep the pending
+			// announcement until the complete gesture reaches the firmware.
+			startTimer(announceDisplay, displayQuietTimeMs);
+			return;
+		}
 		stopTimer(_timer);
 		if (_timer == announceDisplay)
 			announcePanelChange();
@@ -385,6 +392,7 @@ namespace jadeJucePlugin
 		const bool panelActive = hasKeyboardFocus(true) && peer && peer->isFocused()
 			&& !isCurrentlyBlockedByAnotherModalComponent();
 		bool anyHeld = false;
+		bool released = false;
 		for (size_t i = 0; i < m_heldKeys.size(); ++i)
 		{
 			if (!m_heldKeys[i])
@@ -392,6 +400,7 @@ namespace jadeJucePlugin
 			if (!panelActive || !juce::KeyPress::isKeyCurrentlyDown(m_heldKeys[i]))
 			{
 				m_heldKeys[i] = 0;
+				released = true;
 				if (!m_pressed[i])
 					m_controller.sendButton(static_cast<uint32_t>(i), false);
 			}
@@ -400,6 +409,16 @@ namespace jadeJucePlugin
 		}
 		if (!panelActive)
 			m_keyHelp = false;
+		if (released && !anyHeld && isTimerRunning(announceDisplay))
+		{
+			if (panelActive)
+			{
+				m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + 850;
+				startTimer(announceDisplay, 320);
+			}
+			else
+				stopTimer(announceDisplay);
+		}
 		m_helpKeyDown = panelActive && m_helpKeyDown && juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F1Key);
 		if (!anyHeld && !m_keyHelp && !m_helpKeyDown)
 			stopTimer(watchShortcutKeys);
