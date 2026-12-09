@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "baseLib/event.h"
@@ -79,7 +80,10 @@ namespace jadeLib
 			// both ways: the FX plugin's input level step (0..g_inputGainSteps). The device applies it to the audio
 			// input, keeps it in its state blob and reports it after a restore or a RequestState, so that the
 			// FxInputGain parameter follows it. Appended last.
-			InputGain
+			InputGain,
+
+			// device => UI: printable text from the LCD character layer.
+			LcdText
 		};
 
 		// UI => device
@@ -103,6 +107,7 @@ namespace jadeLib
 
 		// device => UI
 		baseLib::Event<uint16_t, uint16_t, const std::vector<uint8_t>&> evLcdChanged;	// width, height, 1 byte/pixel (0/1)
+		baseLib::Event<std::string> evLcdTextChanged;
 		baseLib::Event<uint32_t> evLedsChanged;					// packed LED bitmap (bit i = jadeLib::Led i)
 		baseLib::Event<uint32_t> evLiveRecordMark;				// state mark of the following record, before evLiveRecordBegin
 		baseLib::Event<uint8_t> evLiveRecordBegin;				// temp-record SysEx area
@@ -137,6 +142,7 @@ namespace jadeLib
 		// device => UI. _mono is a width*height row-major 1-byte-per-pixel buffer
 		// (0 = background, non-zero = lit); it is packed to 1bpp on the wire.
 		static void sendSysexLcd(std::vector<synthLib::SMidiEvent>& _dst, uint16_t _width, uint16_t _height, const std::vector<uint8_t>& _mono);
+		static void sendSysexLcdText(std::vector<synthLib::SMidiEvent>& _dst, const std::string& _text);
 		static void sendSysexLeds(std::vector<synthLib::SMidiEvent>& _dst, uint32_t _ledBitmap);
 		static void sendSysexLiveRecordBegin(std::vector<synthLib::SMidiEvent>& _dst, uint8_t _area);
 		// ...stamped with the last StateMark the device received

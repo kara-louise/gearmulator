@@ -1206,6 +1206,36 @@ namespace jadeLib
 		m_lcdDirty = false;
 		m_lcdThrottle = kLcdEmitIntervalSamples;
 
+		// Read the SED1335 character layer directly, with the same pitch as its renderer.
+		std::string text;
+		if (m_lcd.isDisplayEnabled())
+		{
+			const auto& memory = m_lcd.memory();
+			const auto mask = memory.size() - 1;
+			const auto pitch = m_lcd.configAp() ? m_lcd.configAp() : m_lcd.configCr() + 1;
+			const auto columns = (m_lcd.width() + m_lcd.configFx()) / (m_lcd.configFx() + 1);
+			const auto rows = (m_lcd.height() + m_lcd.configFy()) / (m_lcd.configFy() + 1);
+			for (uint32_t row = 0; row < rows; ++row)
+			{
+				const auto start = text.size();
+				for (uint32_t column = 0; column < columns; ++column)
+				{
+					const auto ch = memory[(m_lcd.scrollSad1() + row * pitch + column) & mask];
+					text += ch >= 0x20 && ch <= 0x7e ? static_cast<char>(ch) : ' ';
+				}
+				while (text.size() > start && text.back() == ' ')
+					text.pop_back();
+				text += '\n';
+			}
+			while (!text.empty() && text.back() == '\n')
+				text.pop_back();
+		}
+		if (_force || text != m_lcdSentText)
+		{
+			SysexRemoteControl::sendSysexLcdText(m_pendingRemoteOut, text);
+			m_lcdSentText = std::move(text);
+		}
+
 		// The firmware repaints its screen for every parameter it receives, mostly
 		// with what is already there: during automation that is a stream of
 		// identical frames, each one decoded and redrawn by the editor. Only a

@@ -312,9 +312,23 @@ namespace jadeLib
 			}
 			return true;
 
+		case CommandType::LcdText:
+			if (_size > 1024 || !std::all_of(_payload, _payload + _size, [](uint8_t byte)
+				{ return byte == '\n' || (byte >= 0x20 && byte <= 0x7e); }))
+				return false;
+			evLcdTextChanged(std::string(reinterpret_cast<const char*>(_payload), _size));
+			return true;
+
 		default:
 			return false;
 		}
+	}
+
+	void SysexRemoteControl::sendSysexLcdText(std::vector<synthLib::SMidiEvent>& _dst, const std::string& _text)
+	{
+		auto& data = begin(_dst, CommandType::LcdText);
+		data.insert(data.end(), _text.begin(), _text.end());
+		end(data);
 	}
 
 	bool SysexRemoteControl::receive(const synthLib::SMidiEvent& _input) const
