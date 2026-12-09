@@ -8,6 +8,7 @@ Use Jade's JD-990 emulation with a keyboard-operated, screen-reader-friendly fro
 
 - Upstream is `dsp56300/gearmulator`. This checkout started at `beb7e281766cf5cb9baceaa2b135477e76d9b95e`.
 - The public development fork is `kara-louise/gearmulator`. Work is on `jade-accessibility`; the fork's main branch follows upstream.
+- The branch README discloses that OpenAI Codex generated the accessibility code under Kara Louise's direction, with Kara testing Windows previews. Include `AI-Assisted-by: OpenAI Codex` in future commit messages when Codex generates or edits code.
 - The draft lives in `source/ronaldo/jade/jadeJucePlugin/JadeAccessiblePanel.*`. A rebuilt Jade instrument opens it when started with `JADE_ACCESSIBLE_PANEL=1`. The environment switch is temporary for initial testing.
 - The draft maps the 33 labelled JUCE buttons to Jade's existing controller and exposes the name from the controller's mirrored temporary sound. Firmware graphics, tone switch states and contextual soft-key labels are pending.
 - The installed Jade and TS Reborn builds were not modified.

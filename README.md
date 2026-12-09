@@ -13,6 +13,10 @@
 [s3]: https://img.shields.io/discord/829099347975208970?label=Discord
 [l3]: https://discord.gg/WJ9cxySnsM
 
+## Jade accessibility development branch
+
+OpenAI Codex, an AI coding assistant, generated the accessibility changes on this branch under Kara Louise's direction. Kara identified the accessibility needs, chose the reference projects, and tested the Windows previews with NVDA and MIDI hardware. The commit author field shows the GitHub account used to publish the changes. Gearmulator and Jade are developed by The Usual Suspects and the upstream contributors.
+
 ## Low Level Emulation of classic VA synths & effects of the late 90s/2000s
 
 This project emulates the used ICs of various musical devices to run the original firmware - aka ROM - as audio plugins.
