@@ -9,6 +9,9 @@ namespace jadeJucePlugin
 {
 	namespace
 	{
+		enum PanelTimer { releaseButtons, announceDisplay, initialFocus };
+		constexpr int displayQuietTimeMs = 180;
+
 		constexpr const char* buttonNames[] = {
 			"Performance", "Patch", "Rhythm", "Undo", "System", "Effects", "Utility",
 			"F1", "F2", "F3", "F4", "F5", "F6", "Exit",
@@ -100,6 +103,7 @@ namespace jadeJucePlugin
 	{
 		setTitle("Jade front panel");
 		m_soundName.setReadOnly(true);
+		m_soundName.setWantsKeyboardFocus(true);
 		m_soundName.setExplicitFocusOrder(1);
 		addAndMakeVisible(m_soundName);
 
@@ -109,6 +113,7 @@ namespace jadeJucePlugin
 			m_audioMidiSettings.setExplicitFocusOrder(2);
 			m_audioMidiSettings.onClick = [this] { showAudioMidiSettings(m_audioMidiSettings); };
 			addAndMakeVisible(m_audioMidiSettings);
+			startTimer(initialFocus, 40);
 		}
 #endif
 		m_readDisplay.setExplicitFocusOrder(3);
@@ -130,10 +135,22 @@ namespace jadeJucePlugin
 			{
 				if (m_pressed[i])
 					return;
+
+				if (!isTimerRunning(announceDisplay))
+				{
+					m_displayBeforePress = m_displayText.getText();
+					m_soundBeforePress = m_soundName.getText();
+				}
+				const auto panelButton = static_cast<jadeLib::Button>(i);
+				const bool modeChange = panelButton == jadeLib::Button::Perform
+					|| panelButton == jadeLib::Button::Patch || panelButton == jadeLib::Button::Rhythm;
+				m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
+				startTimer(announceDisplay, modeChange ? 850 : 320);
+
 				m_controller.sendButton(static_cast<uint32_t>(i), true);
 				m_pressed[i] = true;
 				// Give the firmware time to scan each momentary press.
-				startTimer(40);
+				startTimer(releaseButtons, 40);
 			};
 			addAndMakeVisible(button);
 		}
@@ -147,6 +164,7 @@ namespace jadeJucePlugin
 			const auto caret = m_displayText.getCaretPosition();
 			m_displayText.setText(text, false);
 			m_displayText.setCaretPosition(juce::jmin(caret, text.length()));
+			deferPanelAnnouncement();
 		});
 		refreshSoundName();
 		m_controller.syncEditor();
@@ -156,12 +174,44 @@ namespace jadeJucePlugin
 	AccessiblePanel::~AccessiblePanel()
 	{
 		m_controller.evStateUpdated.removeListener(m_stateListener);
-		timerCallback();
+		stopTimer(announceDisplay);
+		stopTimer(releaseButtons);
+		stopTimer(initialFocus);
+		releasePanelButtons();
 	}
 
-	void AccessiblePanel::timerCallback()
+	void AccessiblePanel::timerCallback(const int _timer)
 	{
-		stopTimer();
+		if (_timer == initialFocus)
+		{
+			focusStandalonePanel();
+			return;
+		}
+		stopTimer(_timer);
+		if (_timer == announceDisplay)
+			announcePanelChange();
+		else
+			releasePanelButtons();
+	}
+
+	void AccessiblePanel::focusStandalonePanel()
+	{
+		// The standalone creates its editor before the native window is shown.
+		// Wait for the first activation, without raising the window ourselves.
+		const auto* peer = getPeer();
+		if (!isShowing() || !peer || !peer->isFocused() || isCurrentlyBlockedByAnotherModalComponent())
+			return;
+
+		// JUCE may already have focused the window chrome. A focused child of
+		// this panel is the relevant test, even if global focus is non-null.
+		if (!m_soundName.hasKeyboardFocus(false) && !isParentOf(getCurrentlyFocusedComponent()))
+			m_soundName.grabKeyboardFocus();
+		if (isParentOf(getCurrentlyFocusedComponent()))
+			stopTimer(initialFocus);
+	}
+
+	void AccessiblePanel::releasePanelButtons()
+	{
 		for (size_t i = 0; i < m_pressed.size(); ++i)
 		{
 			if (m_pressed[i])
@@ -182,6 +232,7 @@ namespace jadeJucePlugin
 		m_soundName.setText(text, false);
 		if (auto* handler = m_soundName.getAccessibilityHandler())
 			handler->notifyAccessibilityEvent(juce::AccessibilityEvent::titleChanged);
+		deferPanelAnnouncement();
 	}
 
 	bool AccessiblePanel::keyPressed(const juce::KeyPress& _key)
@@ -195,9 +246,50 @@ namespace jadeJucePlugin
 
 	void AccessiblePanel::readDisplay()
 	{
+		stopTimer(announceDisplay);
+		speakDisplay(m_displayText.getText());
+	}
+
+	void AccessiblePanel::deferPanelAnnouncement()
+	{
+		if (isTimerRunning(announceDisplay))
+		{
+			const auto remaining = juce::roundToInt(m_announcementDeadline - juce::Time::getMillisecondCounterHiRes());
+			startTimer(announceDisplay, juce::jlimit(1, displayQuietTimeMs, remaining));
+		}
+	}
+
+	void AccessiblePanel::announcePanelChange()
+	{
+		if (!hasKeyboardFocus(true))
+			return;
+
+		const auto display = m_displayText.getText();
+		const auto previousRows = juce::StringArray::fromLines(m_displayBeforePress);
+		const auto currentRows = juce::StringArray::fromLines(display);
+		juce::StringArray changedRows;
+		if (!currentRows.isEmpty() && currentRows[0] == previousRows[0])
+		{
+			for (int row = 1; row < currentRows.size(); ++row)
+			{
+				if (currentRows[row].isNotEmpty() && currentRows[row] != previousRows[row])
+					changedRows.add(currentRows[row]);
+			}
+		}
+		const auto sound = m_soundName.getText();
+		const bool soundChanged = sound != m_soundBeforePress && sound != "Sound name unavailable";
+		if (changedRows.isEmpty() && (display != m_displayBeforePress || !soundChanged))
+			changedRows.add(display);
+		if (soundChanged)
+			changedRows.insert(0, "Current sound: " + sound);
+		speakDisplay(changedRows.joinIntoString("\n"));
+	}
+
+	void AccessiblePanel::speakDisplay(const juce::String& _text)
+	{
 		if (!m_speech)
 			m_speech = std::make_unique<Speech>();
-		const auto text = spokenDisplayText(m_displayText.getText());
+		const auto text = spokenDisplayText(_text);
 		const auto spoken = m_speech->say(text.isEmpty() ? "No readable text on the display." : text);
 		const juce::String title = spoken ? "Read Display" : "Read Display: speech unavailable. Review Display text on the panel.";
 		if (title != m_readDisplay.getTitle())
