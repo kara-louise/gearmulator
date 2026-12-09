@@ -16,13 +16,20 @@ Use Jade's JD-990 emulation with a keyboard-operated, screen-reader-friendly fro
 
 - Reviewed `masonasons/ensoniq-ts-reborn` at `f2d6e696db8f2073986f0977e3fcbc4cd12ee32c`. See `docs/tsapp.md` and `app/source/{PanelEditor.cpp,Speech.cpp,KeyMap.cpp,AccessibleControls.h}`.
 - Match its interaction model for Jade: shortcuts that read the current display and lit LEDs, optional automatic speech for changed text in the focused instance, reviewable text, remappable panel keys that support holds and chords, and a key help mode that speaks assignments without activating them. Prism is the reference speech integration. TS Reborn's two-row shortcuts correspond to its hardware, so review Jade's display structure before assigning equivalent commands.
+- Use `masonasons/hypersonic2-port` (`plugin/README.md`) as a reference for initial focus, reachable editing pages, patch navigation without moving focus, and reviewable status. TS Reborn's `AccessibleControls.h` already credits HS2 and Sound Canvas Bridge.
+- Use Andre Louis's `OnjLouis/sound-canvas-bridge` as a reference for explicit preset loading, focus return after details, and direct entry of parameter values.
+- Review Andre Louis's `OnjLouis/mu2026-hybrid` accessible Windows VST2 editor for useful workflows before deciding which patterns apply to Jade. Confirm behaviour in the intended host where possible.
 - Keep MIDI, audio, ROM discovery and state in the Jade processor. Use `Controller::sendButton` so mode changes follow Jade's normal warm-reboot and state-restore path.
 - `JadeLcd.cpp` receives the composited pixel frame. `jadeLib/firmwareHacksUi.cpp` already reads the SED1335 text layer. Investigate exporting that layer and cursor or field state from the board, then check where meaningful UI text is drawn into the graphics layer. Test real screens before treating extracted text as a complete transcript.
 
 ## Verification and next action
 
-- The source diff passes Git's whitespace check. No Windows compiler or CMake was found on PATH and the standard Visual Studio locator was absent. Upstream submodules have not been fetched.
-- Set up a Windows C++20 and CMake build with the upstream submodules. Build the Jade standalone and test boot and MIDI audio using the existing ROM set. Then check keyboard focus, spoken sound name, panel button activation and visible firmware response with NVDA. Compilation, audio, keyboard operation and speech are all unverified.
+- Visual Studio 2022 C++ Build Tools, CMake and Windows SDK 10.0.26100.0 are installed. Pinned upstream submodules are checked out. The local build script is `../work/build-jade.ps1`.
+- The Windows x64 Release standalone compiled from `c54e45b`. The exact local preview is `../outputs/Jade.exe` (SHA-256 `09e9386fce7cb1567f7ef3826f1f88a8754f71bf5e8108a0a524b78e3a3a3202`). Launch with `../outputs/Launch Jade accessibility preview.cmd` to enable the panel and use the isolated data directory in `../work/jade-test-data`.
+- The standalone opened a Jade window and reported a valid ROM set in its isolated data directory. The separate Jade test console booted firmware 1.05 and rendered 8.01 seconds across the four demos, each with nonzero RMS. The Windows UI automation tool saw the window but could not inspect its controls. MIDI playback in the standalone, keyboard focus, button activation and NVDA speech are unverified.
+- User confirmed Tab navigation in the first preview. With NVDA, the current sound field announced only its label on focus, and the patch name was available through object navigation.
+- The rebuilt standalone puts the patch name in the accessible name and retains it as reviewable text. The launcher now opens `../outputs/Jade Sound Focus.exe` (SHA-256 `3cf326d8f085827fb0657921fbb96b005c0b9bdbba29972953a11c4ebd5c07c0`). With only that preview window open, the user confirmed NVDA reads the patch name when tabbing to Current sound.
+- Next, check panel button activation, firmware response and live MIDI with the standalone. Close older preview windows and open the exact candidate before asking the user to test.
 - Verify LCD text on a patch screen, a tone edit screen and a modal prompt before adding automatic announcements. Verify VST3 in the intended host separately.
 
-Updated 9 December 2026 after the initial source integration.
+Updated 9 December 2026 after building and smoke-testing the first Windows standalone.

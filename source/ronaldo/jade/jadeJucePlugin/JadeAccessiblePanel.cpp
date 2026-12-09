@@ -20,7 +20,6 @@ namespace jadeJucePlugin
 		: juce::AudioProcessorEditor(_processor), m_controller(_controller)
 	{
 		setTitle("Jade front panel");
-		m_soundName.setTitle("Current sound");
 		m_soundName.setReadOnly(true);
 		m_soundName.setExplicitFocusOrder(1);
 		addAndMakeVisible(m_soundName);
@@ -70,8 +69,14 @@ namespace jadeJucePlugin
 	{
 		const auto name = juce::String(m_controller.getPatchName()).trim();
 		const auto text = name.isEmpty() ? juce::String("Sound name unavailable") : name;
-		if (m_soundName.getText() != text)
-			m_soundName.setText(text, false);
+		if (m_soundName.getText() == text)
+			return;
+
+		// NVDA may announce just the name of a read-only text editor on focus.
+		m_soundName.setTitle("Current sound: " + text);
+		m_soundName.setText(text, false);
+		if (auto* handler = m_soundName.getAccessibilityHandler())
+			handler->notifyAccessibilityEvent(juce::AccessibilityEvent::titleChanged);
 	}
 
 	void AccessiblePanel::resized()
