@@ -1,5 +1,8 @@
 #include "JadeAccessiblePanel.h"
 #include "JadeAudioMidiSettings.h"
+#include "JadeProcessor.h"
+
+#include <algorithm>
 
 #if JADE_USE_PRISM
 #include <prism.h>
@@ -9,8 +12,10 @@ namespace jadeJucePlugin
 {
 	namespace
 	{
-		enum PanelTimer { releaseButtons, announceDisplay, initialFocus };
+		enum PanelTimer { releaseButtons, announceDisplay, initialFocus, watchShortcutKeys };
 		constexpr int displayQuietTimeMs = 180;
+		const juce::KeyPress readDisplayKey('D', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
+		const juce::KeyPress keyHelpKey(juce::KeyPress::F1Key, juce::ModifierKeys::commandModifier, 0);
 
 		constexpr const char* buttonNames[] = {
 			"Performance", "Patch", "Rhythm", "Undo", "System", "Effects", "Utility",
@@ -22,6 +27,138 @@ namespace jadeJucePlugin
 			"Cursor up", "Cursor down", "Cursor left", "Cursor right", "Preview"
 		};
 		static_assert(std::size(buttonNames) == static_cast<size_t>(jadeLib::Button::Count));
+
+		bool isAssignable(const juce::KeyPress& _key)
+		{
+			using Key = juce::KeyPress;
+			return _key.isValid() && _key != readDisplayKey && _key != keyHelpKey
+				&& !_key.isKeyCode(Key::tabKey) && !_key.isKeyCode(Key::escapeKey)
+				&& !_key.isKeyCode(Key::returnKey) && !_key.isKeyCode(Key::spaceKey);
+		}
+
+		juce::String shortcutProperty(size_t _index)
+		{
+			return "accessiblePanelKey" + juce::String(static_cast<int>(_index));
+		}
+
+		class ShortcutSettings final : public juce::Component
+		{
+		public:
+			using Keys = std::array<juce::KeyPress, std::size(buttonNames)>;
+			using Save = std::function<void(const Keys&)>;
+
+			ShortcutSettings(const Keys& _keys, Save _save)
+				: m_keys(_keys), m_save(std::move(_save))
+			{
+				m_actions.setTitle("Front-panel control");
+				for (auto* control : std::array<juce::Component*, 5>{&m_actions, &m_assign, &m_clear, &m_status, &m_done})
+				{
+					control->setWantsKeyboardFocus(true);
+					control->setExplicitFocusOrder(getNumChildComponents() + 1);
+					addAndMakeVisible(control);
+				}
+				m_status.setReadOnly(true);
+				m_status.setMultiLine(true);
+				m_assign.onClick = [this]
+				{
+					m_capturing = true;
+					showStatus("Press a shortcut. Escape cancels.");
+					m_assign.grabKeyboardFocus();
+				};
+				m_clear.onClick = [this] { saveKey({}); };
+				m_done.onClick = [this]
+				{
+					if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>())
+						dialog->exitModalState(0);
+				};
+				refresh(0);
+				showStatus("Choose a panel control. Read Display is Control Shift D. Key Help is Control F1.");
+				setSize(550, 185);
+			}
+
+			void focusActions() { m_actions.grabKeyboardFocus(); }
+
+			bool keyPressed(const juce::KeyPress& _key) override
+			{
+				if (!m_capturing)
+					return false;
+				if (_key.isKeyCode(juce::KeyPress::tabKey) || _key.isKeyCode(juce::KeyPress::escapeKey))
+				{
+					m_capturing = false;
+					showStatus("Shortcut assignment cancelled.");
+					return !_key.isKeyCode(juce::KeyPress::tabKey);
+				}
+				if (!isAssignable(_key))
+				{
+					showStatus("That key is reserved. Try another shortcut, or press Escape to cancel.");
+					return true;
+				}
+				m_capturing = false;
+				saveKey(_key);
+				return true;
+			}
+
+			void resized() override
+			{
+				auto area = getLocalBounds().reduced(12);
+				m_actions.setBounds(area.removeFromTop(30));
+				area.removeFromTop(8);
+				auto buttons = area.removeFromTop(30);
+				m_assign.setBounds(buttons.removeFromLeft(170).reduced(0, 1));
+				m_clear.setBounds(buttons.removeFromLeft(155).reduced(5, 1));
+				m_done.setBounds(buttons.removeFromRight(85));
+				area.removeFromTop(8);
+				m_status.setBounds(area);
+			}
+
+		private:
+			void saveKey(const juce::KeyPress& _key)
+			{
+				const auto index = m_actions.getSelectedItemIndex();
+				if (index < 0)
+					return;
+				const auto target = static_cast<size_t>(index);
+				juce::String status(buttonNames[target]);
+				status += _key.isValid() ? " assigned to " + _key.getTextDescription() : " shortcut cleared.";
+				for (size_t i = 0; i < m_keys.size(); ++i)
+				{
+					if (i != target && _key.isValid() && m_keys[i] == _key)
+					{
+						m_keys[i] = {};
+						status += ". Removed from " + juce::String(buttonNames[i]);
+					}
+				}
+				m_keys[target] = _key;
+				m_save(m_keys);
+				showStatus(status);
+				refresh(index);
+				m_status.grabKeyboardFocus();
+			}
+
+			void refresh(int _selected)
+			{
+				m_actions.clear(juce::dontSendNotification);
+				for (size_t i = 0; i < m_keys.size(); ++i)
+				{
+					const auto key = m_keys[i].isValid() ? m_keys[i].getTextDescription() : juce::String("Unassigned");
+					m_actions.addItem(juce::String(buttonNames[i]) + ", " + key, static_cast<int>(i) + 1);
+				}
+				m_actions.setSelectedItemIndex(_selected, juce::dontSendNotification);
+			}
+
+			void showStatus(const juce::String& _text)
+			{
+				m_status.setTitle(_text);
+				m_status.setText(_text, false);
+			}
+
+			Keys m_keys;
+			Save m_save;
+			juce::ComboBox m_actions;
+			juce::TextButton m_assign{"Assign shortcut"}, m_clear{"Clear shortcut"}, m_done{"Done"};
+			juce::TextEditor m_status;
+			bool m_capturing = false;
+		};
 
 		juce::String spokenDisplayText(const juce::String& _text)
 		{
@@ -99,7 +236,8 @@ namespace jadeJucePlugin
 	};
 
 	AccessiblePanel::AccessiblePanel(juce::AudioProcessor& _processor, Controller& _controller)
-		: juce::AudioProcessorEditor(_processor), m_controller(_controller)
+		: juce::AudioProcessorEditor(_processor), m_controller(_controller),
+		  m_config(static_cast<AudioPluginAudioProcessor&>(_processor).getConfig())
 	{
 		setTitle("Jade front panel");
 		m_soundName.setReadOnly(true);
@@ -119,41 +257,40 @@ namespace jadeJucePlugin
 		m_readDisplay.setExplicitFocusOrder(3);
 		m_readDisplay.onClick = [this] { readDisplay(); };
 		addAndMakeVisible(m_readDisplay);
+		m_keyboardSettings.setExplicitFocusOrder(4);
+		m_keyboardSettings.onClick = [this] { showKeyboardSettings(); };
+		addAndMakeVisible(m_keyboardSettings);
 		m_displayText.setTitle("Display text");
 		m_displayText.setReadOnly(true);
 		m_displayText.setMultiLine(true);
 		m_displayText.setCaretVisible(true);
-		m_displayText.setExplicitFocusOrder(4 + static_cast<int>(m_buttons.size()));
+		m_displayText.setExplicitFocusOrder(5 + static_cast<int>(m_buttons.size()));
 		addAndMakeVisible(m_displayText);
 		for (size_t i = 0; i < m_buttons.size(); ++i)
 		{
 			auto& button = m_buttons[i];
 			button.setButtonText(buttonNames[i]);
 			button.setWantsKeyboardFocus(true);
-			button.setExplicitFocusOrder(static_cast<int>(i) + 4);
+			button.setExplicitFocusOrder(static_cast<int>(i) + 5);
+			const auto saved = juce::KeyPress::createFromDescription(m_config.getValue(shortcutProperty(i)));
+			if (isAssignable(saved))
+				m_shortcuts[i] = saved;
 			button.onClick = [this, i]
 			{
 				if (m_pressed[i])
 					return;
-
-				if (!isTimerRunning(announceDisplay))
-				{
-					m_displayBeforePress = m_displayText.getText();
-					m_soundBeforePress = m_soundName.getText();
-				}
-				const auto panelButton = static_cast<jadeLib::Button>(i);
-				const bool modeChange = panelButton == jadeLib::Button::Perform
-					|| panelButton == jadeLib::Button::Patch || panelButton == jadeLib::Button::Rhythm;
-				m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
-				startTimer(announceDisplay, modeChange ? 850 : 320);
-
-				m_controller.sendButton(static_cast<uint32_t>(i), true);
+				if (!m_heldKeys[i])
+					pressPanelButton(i);
 				m_pressed[i] = true;
 				// Give the firmware time to scan each momentary press.
 				startTimer(releaseButtons, 40);
 			};
+			button.addKeyListener(this);
 			addAndMakeVisible(button);
 		}
+		for (auto* control : std::array<juce::Component*, 5>{
+			&m_soundName, &m_audioMidiSettings, &m_readDisplay, &m_keyboardSettings, &m_displayText})
+			control->addKeyListener(this);
 
 		m_stateListener = m_controller.evStateUpdated.addListener([this] { refreshSoundName(); });
 		m_displayListener.set(m_controller.getSysexRemote().evLcdTextChanged, [this](const std::string& _text)
@@ -178,6 +315,8 @@ namespace jadeJucePlugin
 		stopTimer(releaseButtons);
 		stopTimer(initialFocus);
 		releasePanelButtons();
+		stopTimer(watchShortcutKeys);
+		releaseShortcutButtons();
 	}
 
 	void AccessiblePanel::timerCallback(const int _timer)
@@ -185,6 +324,11 @@ namespace jadeJucePlugin
 		if (_timer == initialFocus)
 		{
 			focusStandalonePanel();
+			return;
+		}
+		if (_timer == watchShortcutKeys)
+		{
+			releaseShortcutButtons();
 			return;
 		}
 		stopTimer(_timer);
@@ -214,10 +358,51 @@ namespace jadeJucePlugin
 	{
 		for (size_t i = 0; i < m_pressed.size(); ++i)
 		{
-			if (m_pressed[i])
+			if (m_pressed[i] && !m_heldKeys[i])
 				m_controller.sendButton(static_cast<uint32_t>(i), false);
 		}
 		m_pressed.fill(false);
+	}
+
+	void AccessiblePanel::pressPanelButton(size_t _index)
+	{
+		if (!isTimerRunning(announceDisplay))
+		{
+			m_displayBeforePress = m_displayText.getText();
+			m_soundBeforePress = m_soundName.getText();
+		}
+		using Button = jadeLib::Button;
+		const auto button = static_cast<Button>(_index);
+		const bool modeChange = button == Button::Perform || button == Button::Patch || button == Button::Rhythm;
+		m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
+		startTimer(announceDisplay, modeChange ? 850 : 320);
+		m_controller.sendButton(static_cast<uint32_t>(_index), true);
+	}
+
+	void AccessiblePanel::releaseShortcutButtons()
+	{
+		const auto* peer = getPeer();
+		const bool panelActive = hasKeyboardFocus(true) && peer && peer->isFocused()
+			&& !isCurrentlyBlockedByAnotherModalComponent();
+		bool anyHeld = false;
+		for (size_t i = 0; i < m_heldKeys.size(); ++i)
+		{
+			if (!m_heldKeys[i])
+				continue;
+			if (!panelActive || !juce::KeyPress::isKeyCurrentlyDown(m_heldKeys[i]))
+			{
+				m_heldKeys[i] = 0;
+				if (!m_pressed[i])
+					m_controller.sendButton(static_cast<uint32_t>(i), false);
+			}
+			else
+				anyHeld = true;
+		}
+		if (!panelActive)
+			m_keyHelp = false;
+		m_helpKeyDown = panelActive && m_helpKeyDown && juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F1Key);
+		if (!anyHeld && !m_keyHelp && !m_helpKeyDown)
+			stopTimer(watchShortcutKeys);
 	}
 
 	void AccessiblePanel::refreshSoundName()
@@ -235,12 +420,97 @@ namespace jadeJucePlugin
 		deferPanelAnnouncement();
 	}
 
-	bool AccessiblePanel::keyPressed(const juce::KeyPress& _key)
+	void AccessiblePanel::showKeyboardSettings()
 	{
-		const auto modifiers = juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier;
-		if (_key != juce::KeyPress('D', modifiers, 0))
+		auto* settings = new ShortcutSettings(m_shortcuts, [panel = juce::Component::SafePointer<AccessiblePanel>(this)](const auto& _keys)
+		{
+			if (!panel)
+				return;
+			for (size_t i = 0; i < _keys.size(); ++i)
+			{
+				if (_keys[i] != panel->m_shortcuts[i])
+					panel->m_config.setValue(shortcutProperty(i), _keys[i].isValid() ? _keys[i].getTextDescription() : juce::String());
+			}
+			panel->m_shortcuts = _keys;
+			panel->m_config.saveIfNeeded();
+		});
+		juce::DialogWindow::LaunchOptions options;
+		options.dialogTitle = "Jade keyboard shortcuts";
+		options.content.setOwned(settings);
+		options.componentToCentreAround = &m_keyboardSettings;
+		options.useNativeTitleBar = true;
+		options.resizable = false;
+		auto* window = options.launchAsync();
+		juce::ModalComponentManager::getInstance()->attachCallback(window, juce::ModalCallbackFunction::create(
+			[button = juce::Component::SafePointer<PanelButton>(&m_keyboardSettings)](int)
+			{
+				if (button)
+					button->grabKeyboardFocus();
+			}));
+		settings->focusActions();
+	}
+
+	bool AccessiblePanel::keyPressed(const juce::KeyPress& _key, juce::Component* _origin)
+	{
+		using Key = juce::KeyPress;
+		const auto code = _key.getKeyCode();
+		if (_key.isKeyCode(Key::tabKey))
 			return false;
-		readDisplay();
+		if (_key == keyHelpKey || (m_keyHelp && _key.isKeyCode(Key::escapeKey)))
+		{
+			if (_key == keyHelpKey && m_helpKeyDown)
+				return true;
+			m_helpKeyDown = _key == keyHelpKey;
+			m_keyHelp = !m_keyHelp;
+			stopTimer(announceDisplay);
+			startTimer(watchShortcutKeys, 20);
+			speakDisplay(m_keyHelp ? "Key Help on. Press a key to hear its assignment. Escape exits." : "Key Help off.");
+			return true;
+		}
+
+		const Key key(code, _key.getModifiers().getRawFlags() & juce::ModifierKeys::allKeyboardModifiers, 0);
+		auto match = std::find(m_shortcuts.begin(), m_shortcuts.end(), key);
+		if (match == m_shortcuts.end())
+		{
+			int heldModifiers = 0;
+			for (size_t i = 0; i < m_heldKeys.size(); ++i)
+				if (m_heldKeys[i])
+					heldModifiers |= m_shortcuts[i].getModifiers().getRawFlags();
+			if (heldModifiers)
+				match = std::find(m_shortcuts.begin(), m_shortcuts.end(),
+					Key(code, key.getModifiers().withoutFlags(heldModifiers), 0));
+		}
+
+		const auto index = static_cast<size_t>(match - m_shortcuts.begin());
+		if (m_keyHelp)
+		{
+			juce::String action;
+			if (_key == readDisplayKey)
+				action = "Read Display";
+			else if (match != m_shortcuts.end())
+				action = buttonNames[index];
+			else if (_key == Key::spaceKey || _key == Key::returnKey)
+				if (const auto* button = dynamic_cast<juce::Button*>(_origin))
+					action = "presses " + button->getButtonText();
+			speakDisplay(_key.getTextDescription() + ": " + (action.isEmpty() ? "Unassigned" : action));
+			return true;
+		}
+		if (_key == readDisplayKey)
+		{
+			readDisplay();
+			return true;
+		}
+		if (std::find(m_heldKeys.begin(), m_heldKeys.end(), code) != m_heldKeys.end())
+			return true;
+		if (match == m_shortcuts.end())
+			return false;
+		if (!m_heldKeys[index])
+		{
+			if (!m_pressed[index])
+				pressPanelButton(index);
+			m_heldKeys[index] = code;
+			startTimer(watchShortcutKeys, 20);
+		}
 		return true;
 	}
 
@@ -304,6 +574,8 @@ namespace jadeJucePlugin
 	{
 		auto area = getLocalBounds().reduced(12);
 		auto top = area.removeFromTop(32);
+		m_keyboardSettings.setBounds(top.removeFromRight(150));
+		top.removeFromRight(8);
 		m_readDisplay.setBounds(top.removeFromRight(125));
 		top.removeFromRight(8);
 		if (m_audioMidiSettings.isVisible())

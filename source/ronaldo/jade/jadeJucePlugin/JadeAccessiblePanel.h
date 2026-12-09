@@ -10,7 +10,7 @@
 
 namespace jadeJucePlugin
 {
-	class AccessiblePanel final : public juce::AudioProcessorEditor, private juce::MultiTimer
+	class AccessiblePanel final : public juce::AudioProcessorEditor, private juce::MultiTimer, private juce::KeyListener
 	{
 	public:
 		AccessiblePanel(juce::AudioProcessor& _processor, Controller& _controller);
@@ -22,8 +22,11 @@ namespace jadeJucePlugin
 		void timerCallback(int _timer) override;
 		void focusStandalonePanel();
 		void releasePanelButtons();
+		void pressPanelButton(size_t _index);
+		void releaseShortcutButtons();
+		void showKeyboardSettings();
 		void refreshSoundName();
-		bool keyPressed(const juce::KeyPress& _key) override;
+		bool keyPressed(const juce::KeyPress& _key, juce::Component* _origin) override;
 		void readDisplay();
 		void speakDisplay(const juce::String& _text);
 		void deferPanelAnnouncement();
@@ -47,12 +50,18 @@ namespace jadeJucePlugin
 
 		class Speech;
 		Controller& m_controller;
+		juce::PropertiesFile& m_config;
 		juce::TextEditor m_soundName;
 		PanelButton m_audioMidiSettings{"Audio and MIDI settings"};
 		PanelButton m_readDisplay{"Read Display"};
+		PanelButton m_keyboardSettings{"Keyboard shortcuts"};
 		juce::TextEditor m_displayText;
 		std::array<PanelButton, static_cast<size_t>(jadeLib::Button::Count)> m_buttons;
 		std::array<bool, static_cast<size_t>(jadeLib::Button::Count)> m_pressed{};
+		std::array<juce::KeyPress, static_cast<size_t>(jadeLib::Button::Count)> m_shortcuts{};
+		std::array<int, static_cast<size_t>(jadeLib::Button::Count)> m_heldKeys{};
+		bool m_keyHelp = false;
+		bool m_helpKeyDown = false;
 		baseLib::Event<>::ListenerId m_stateListener;
 		baseLib::EventListener<std::string> m_displayListener;
 		std::unique_ptr<Speech> m_speech;
