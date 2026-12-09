@@ -23,6 +23,7 @@ namespace jadeJucePlugin
 
 		Controller& m_controller;
 		juce::TextEditor m_soundName;
+		juce::TextButton m_audioMidiSettings{"Audio and MIDI settings"};
 		std::array<juce::TextButton, static_cast<size_t>(jadeLib::Button::Count)> m_buttons;
 		std::array<bool, static_cast<size_t>(jadeLib::Button::Count)> m_pressed{};
 		baseLib::Event<>::ListenerId m_stateListener;

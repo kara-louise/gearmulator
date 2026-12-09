@@ -1,4 +1,5 @@
 #include "JadeAccessiblePanel.h"
+#include "JadeAudioMidiSettings.h"
 
 namespace jadeJucePlugin
 {
@@ -24,12 +25,20 @@ namespace jadeJucePlugin
 		m_soundName.setExplicitFocusOrder(1);
 		addAndMakeVisible(m_soundName);
 
+#if JucePlugin_Build_Standalone
+		if (juce::PluginHostType::getPluginLoadedAs() == juce::AudioProcessor::wrapperType_Standalone)
+		{
+			m_audioMidiSettings.setExplicitFocusOrder(2);
+			m_audioMidiSettings.onClick = [this] { showAudioMidiSettings(m_audioMidiSettings); };
+			addAndMakeVisible(m_audioMidiSettings);
+		}
+#endif
 		for (size_t i = 0; i < m_buttons.size(); ++i)
 		{
 			auto& button = m_buttons[i];
 			button.setButtonText(buttonNames[i]);
 			button.setWantsKeyboardFocus(true);
-			button.setExplicitFocusOrder(static_cast<int>(i) + 2);
+			button.setExplicitFocusOrder(static_cast<int>(i) + 3);
 			button.onClick = [this, i]
 			{
 				if (m_pressed[i])
@@ -82,7 +91,13 @@ namespace jadeJucePlugin
 	void AccessiblePanel::resized()
 	{
 		auto area = getLocalBounds().reduced(12);
-		m_soundName.setBounds(area.removeFromTop(32));
+		auto top = area.removeFromTop(32);
+		if (m_audioMidiSettings.isVisible())
+		{
+			m_audioMidiSettings.setBounds(top.removeFromRight(170));
+			top.removeFromRight(8);
+		}
+		m_soundName.setBounds(top);
 		area.removeFromTop(8);
 
 		constexpr int columns = 6;

@@ -7,6 +7,7 @@ set(SOURCES
 
 	JadeTypes.h
 	JadeAccessiblePanel.cpp  JadeAccessiblePanel.h
+	JadeAudioMidiSettings.cpp JadeAudioMidiSettings.h
 	JadeController.cpp       JadeController.h
 	JadeEditor.cpp           JadeEditor.h
 	JadeEditorPanel.cpp
