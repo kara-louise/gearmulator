@@ -64,6 +64,8 @@ namespace jadeJucePlugin
 		bool m_helpKeyDown = false;
 		baseLib::Event<>::ListenerId m_stateListener;
 		baseLib::EventListener<std::string> m_displayListener;
+		baseLib::EventListener<std::string> m_selectionListener;
+		juce::String m_selectedParameter;
 		std::unique_ptr<Speech> m_speech;
 		juce::String m_displayBeforePress;
 		juce::String m_soundBeforePress;

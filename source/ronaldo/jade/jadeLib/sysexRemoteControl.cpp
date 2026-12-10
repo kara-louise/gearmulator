@@ -313,10 +313,12 @@ namespace jadeLib
 			return true;
 
 		case CommandType::LcdText:
+		case CommandType::SelectedParameter:
 			if (_size > 1024 || !std::all_of(_payload, _payload + _size, [](uint8_t byte)
 				{ return byte == '\n' || (byte >= 0x20 && byte <= 0x7e); }))
 				return false;
-			evLcdTextChanged(std::string(reinterpret_cast<const char*>(_payload), _size));
+			(_command == static_cast<uint8_t>(CommandType::LcdText) ? evLcdTextChanged : evSelectedParameterChanged)
+				(std::string(reinterpret_cast<const char*>(_payload), _size));
 			return true;
 
 		default:
@@ -327,6 +329,13 @@ namespace jadeLib
 	void SysexRemoteControl::sendSysexLcdText(std::vector<synthLib::SMidiEvent>& _dst, const std::string& _text)
 	{
 		auto& data = begin(_dst, CommandType::LcdText);
+		data.insert(data.end(), _text.begin(), _text.end());
+		end(data);
+	}
+
+	void SysexRemoteControl::sendSysexSelectedParameter(std::vector<synthLib::SMidiEvent>& _dst, const std::string& _text)
+	{
+		auto& data = begin(_dst, CommandType::SelectedParameter);
 		data.insert(data.end(), _text.begin(), _text.end());
 		end(data);
 	}

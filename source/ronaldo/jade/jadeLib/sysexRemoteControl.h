@@ -83,7 +83,8 @@ namespace jadeLib
 			InputGain,
 
 			// device => UI: printable text from the LCD character layer.
-			LcdText
+			LcdText,
+			SelectedParameter
 		};
 
 		// UI => device
@@ -108,6 +109,7 @@ namespace jadeLib
 		// device => UI
 		baseLib::Event<uint16_t, uint16_t, const std::vector<uint8_t>&> evLcdChanged;	// width, height, 1 byte/pixel (0/1)
 		baseLib::Event<std::string> evLcdTextChanged;
+		baseLib::Event<std::string> evSelectedParameterChanged;
 		baseLib::Event<uint32_t> evLedsChanged;					// packed LED bitmap (bit i = jadeLib::Led i)
 		baseLib::Event<uint32_t> evLiveRecordMark;				// state mark of the following record, before evLiveRecordBegin
 		baseLib::Event<uint8_t> evLiveRecordBegin;				// temp-record SysEx area
@@ -143,6 +145,7 @@ namespace jadeLib
 		// (0 = background, non-zero = lit); it is packed to 1bpp on the wire.
 		static void sendSysexLcd(std::vector<synthLib::SMidiEvent>& _dst, uint16_t _width, uint16_t _height, const std::vector<uint8_t>& _mono);
 		static void sendSysexLcdText(std::vector<synthLib::SMidiEvent>& _dst, const std::string& _text);
+		static void sendSysexSelectedParameter(std::vector<synthLib::SMidiEvent>& _dst, const std::string& _text);
 		static void sendSysexLeds(std::vector<synthLib::SMidiEvent>& _dst, uint32_t _ledBitmap);
 		static void sendSysexLiveRecordBegin(std::vector<synthLib::SMidiEvent>& _dst, uint8_t _area);
 		// ...stamped with the last StateMark the device received

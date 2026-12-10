@@ -1220,7 +1220,10 @@ namespace jadeLib
 				const auto start = text.size();
 				for (uint32_t column = 0; column < columns; ++column)
 				{
-					const auto ch = memory[(m_lcd.scrollSad1() + row * pitch + column) & mask];
+					auto ch = memory[(m_lcd.scrollSad1() + row * pitch + column) & mask];
+					// Soft-key labels can use the JD-990's reverse-video ASCII glyphs.
+					if (row == 9)
+						ch &= 0x7f;
 					text += ch >= 0x20 && ch <= 0x7e ? static_cast<char>(ch) : ' ';
 				}
 				while (text.size() > start && text.back() == ' ')
@@ -1234,6 +1237,12 @@ namespace jadeLib
 		{
 			SysexRemoteControl::sendSysexLcdText(m_pendingRemoteOut, text);
 			m_lcdSentText = std::move(text);
+		}
+		auto selection = m_lcd.isDisplayEnabled() ? m_ui->selectedWaveParameter() : std::string();
+		if (_force || selection != m_lcdSentSelection)
+		{
+			SysexRemoteControl::sendSysexSelectedParameter(m_pendingRemoteOut, selection);
+			m_lcdSentSelection = std::move(selection);
 		}
 
 		// The firmware repaints its screen for every parameter it receives, mostly

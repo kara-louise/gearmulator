@@ -12,10 +12,61 @@ namespace jadeJucePlugin
 {
 	namespace
 	{
-		enum PanelTimer { releaseButtons, announceDisplay, initialFocus, watchShortcutKeys };
+		enum PanelTimer { releaseButtons, announceDisplay, initialFocus, watchShortcutKeys, readSelection };
 		constexpr int displayQuietTimeMs = 180;
 		const juce::KeyPress readDisplayKey('D', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
+		const juce::KeyPress readParameterKey('P', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
+		const juce::KeyPress readSoftButtonsKey('S', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress keyHelpKey(juce::KeyPress::F1Key, juce::ModifierKeys::commandModifier, 0);
+		const int softButtonKeys[] = {juce::KeyPress::F1Key, juce::KeyPress::F2Key, juce::KeyPress::F3Key,
+			juce::KeyPress::F4Key, juce::KeyPress::F5Key, juce::KeyPress::F6Key};
+		constexpr size_t firstSoftButton = static_cast<size_t>(jadeLib::Button::F1);
+
+		int softButtonQuerySlot(const juce::KeyPress& _key)
+		{
+			if (_key.getModifiers() != (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier))
+				return -1;
+			const auto match = std::find(std::begin(softButtonKeys), std::end(softButtonKeys), _key.getKeyCode());
+			return match == std::end(softButtonKeys) ? -1 : static_cast<int>(match - std::begin(softButtonKeys));
+		}
+
+		std::array<juce::String, std::size(softButtonKeys)> softButtonLabels(const juce::String& _display)
+		{
+			const auto rows = juce::StringArray::fromLines(_display);
+			std::array<juce::String, std::size(softButtonKeys)> labels;
+			for (size_t i = 0; i < labels.size(); ++i)
+			{
+				const auto column = static_cast<int>(i) * 9;
+				labels[i] = rows[9].substring(column, column + 9).trim();
+			}
+
+			// Utility lists two explicitly numbered actions per row instead.
+			if (rows[1].trim() != "Utility")
+				return labels;
+			for (const auto& row : rows)
+			{
+				for (size_t i = 0; i < labels.size(); ++i)
+				{
+					const auto marker = "[F" + juce::String(static_cast<int>(i) + 1) + "] :";
+					const auto start = row.indexOf(marker);
+					if (start < 0)
+						continue;
+					const auto valueStart = start + marker.length();
+					const auto next = row.indexOf(valueStart, "[F");
+					auto label = row.substring(valueStart, next < 0 ? row.length() : next).trim();
+					// Padding separates the menu label from text left by the underlying screen.
+					const auto padding = label.indexOf("  ");
+					labels[i] = padding < 0 ? label : label.substring(0, padding);
+				}
+			}
+			return labels;
+		}
+
+		juce::String describeSoftButton(const std::array<juce::String, std::size(softButtonKeys)>& _labels, size_t _slot)
+		{
+			return "F" + juce::String(static_cast<int>(_slot) + 1) + ", "
+				+ (_labels[_slot].isEmpty() ? juce::String("no label") : _labels[_slot]);
+		}
 
 		constexpr const char* buttonNames[] = {
 			"Performance", "Patch", "Rhythm", "Undo", "System", "Effects", "Utility",
@@ -31,7 +82,8 @@ namespace jadeJucePlugin
 		bool isAssignable(const juce::KeyPress& _key)
 		{
 			using Key = juce::KeyPress;
-			return _key.isValid() && _key != readDisplayKey && _key != keyHelpKey
+			return _key.isValid() && _key != readDisplayKey && _key != readParameterKey && _key != keyHelpKey
+				&& _key != readSoftButtonsKey && softButtonQuerySlot(_key) < 0
 				&& !_key.isKeyCode(Key::tabKey) && !_key.isKeyCode(Key::escapeKey)
 				&& !_key.isKeyCode(Key::returnKey) && !_key.isKeyCode(Key::spaceKey);
 		}
@@ -72,8 +124,11 @@ namespace jadeJucePlugin
 						dialog->exitModalState(0);
 				};
 				refresh(0);
-				showStatus("Choose a panel control. Read Display is Control Shift D. Key Help is Control F1.");
-				setSize(550, 185);
+				showStatus("Choose a panel control. Read Display is Control Shift D. "
+					"Read Selected Parameter is Control Shift P. "
+					"Query a soft button with Control Shift F1 through F6, or all with Control Shift S. "
+					"Key Help is Control F1.");
+				setSize(550, 215);
 			}
 
 			void focusActions() { m_actions.grabKeyboardFocus(); }
@@ -303,6 +358,16 @@ namespace jadeJucePlugin
 			m_displayText.setCaretPosition(juce::jmin(caret, text.length()));
 			deferPanelAnnouncement();
 		});
+		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const std::string& _text)
+		{
+			m_selectedParameter = juce::String(_text);
+			if (isTimerRunning(readSelection) && m_selectedParameter.containsChar(','))
+			{
+				stopTimer(readSelection);
+				if (hasKeyboardFocus(true))
+					speakDisplay(m_selectedParameter);
+			}
+		});
 		refreshSoundName();
 		m_controller.syncEditor();
 		setSize(720, 420);
@@ -316,6 +381,7 @@ namespace jadeJucePlugin
 		stopTimer(initialFocus);
 		releasePanelButtons();
 		stopTimer(watchShortcutKeys);
+		stopTimer(readSelection);
 		releaseShortcutButtons();
 	}
 
@@ -341,6 +407,12 @@ namespace jadeJucePlugin
 		stopTimer(_timer);
 		if (_timer == announceDisplay)
 			announcePanelChange();
+		else if (_timer == readSelection)
+		{
+			if (hasKeyboardFocus(true))
+				speakDisplay(m_selectedParameter.isEmpty() ? juce::String("Selected parameter readout is available on the Patch Wave page.")
+					: m_selectedParameter + ", value unavailable.");
+		}
 		else
 			releasePanelButtons();
 	}
@@ -373,6 +445,7 @@ namespace jadeJucePlugin
 
 	void AccessiblePanel::pressPanelButton(size_t _index)
 	{
+		stopTimer(readSelection);
 		if (!isTimerRunning(announceDisplay))
 		{
 			m_displayBeforePress = m_displayText.getText();
@@ -501,22 +574,59 @@ namespace jadeJucePlugin
 		}
 
 		const auto index = static_cast<size_t>(match - m_shortcuts.begin());
+		const auto querySlot = softButtonQuerySlot(key);
 		if (m_keyHelp)
 		{
 			juce::String action;
 			if (_key == readDisplayKey)
 				action = "Read Display";
+			else if (_key == readParameterKey)
+				action = "Read Selected Parameter";
+			else if (_key == readSoftButtonsKey)
+				action = "Read All Soft Buttons";
+			else if (querySlot >= 0)
+				action = "Query " + describeSoftButton(softButtonLabels(m_displayText.getText()), static_cast<size_t>(querySlot));
 			else if (match != m_shortcuts.end())
-				action = buttonNames[index];
+				action = index >= firstSoftButton && index < firstSoftButton + std::size(softButtonKeys)
+					? describeSoftButton(softButtonLabels(m_displayText.getText()), index - firstSoftButton)
+					: juce::String(buttonNames[index]);
 			else if (_key == Key::spaceKey || _key == Key::returnKey)
 				if (const auto* button = dynamic_cast<juce::Button*>(_origin))
 					action = "presses " + button->getButtonText();
 			speakDisplay(_key.getTextDescription() + ": " + (action.isEmpty() ? "Unassigned" : action));
 			return true;
 		}
+		if (querySlot >= 0 || _key == readSoftButtonsKey)
+		{
+			stopTimer(announceDisplay);
+			stopTimer(readSelection);
+			const auto labels = softButtonLabels(m_displayText.getText());
+			if (querySlot >= 0)
+				speakDisplay(describeSoftButton(labels, static_cast<size_t>(querySlot)));
+			else
+			{
+				juce::StringArray descriptions;
+				for (size_t i = 0; i < labels.size(); ++i)
+					descriptions.add(describeSoftButton(labels, i));
+				speakDisplay(descriptions.joinIntoString(". "));
+			}
+			return true;
+		}
 		if (_key == readDisplayKey)
 		{
 			readDisplay();
+			return true;
+		}
+		if (_key == readParameterKey)
+		{
+			stopTimer(announceDisplay);
+			stopTimer(readSelection);
+			if (m_selectedParameter.isEmpty())
+				speakDisplay("Selected parameter readout is available on the Patch Wave page.");
+			else if (m_selectedParameter.containsChar(','))
+				speakDisplay(m_selectedParameter);
+			else
+				startTimer(readSelection, 1000); // Wait for the next visible phase of the blinking field.
 			return true;
 		}
 		if (std::find(m_heldKeys.begin(), m_heldKeys.end(), code) != m_heldKeys.end())
@@ -536,6 +646,7 @@ namespace jadeJucePlugin
 	void AccessiblePanel::readDisplay()
 	{
 		stopTimer(announceDisplay);
+		stopTimer(readSelection);
 		speakDisplay(m_displayText.getText());
 	}
 

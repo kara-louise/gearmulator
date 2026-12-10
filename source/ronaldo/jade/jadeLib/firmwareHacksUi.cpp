@@ -356,18 +356,68 @@ namespace jadeLib::fw
 		m_board.isp().panelSetBit(_row, _col, true);
 	}
 
-	void UiDriver::readTextRow(const int _row, char (&_out)[54]) const
+	void UiDriver::readTextRow(const int _row, char (&_out)[54], const bool _decodeInverse) const
 	{
 		const auto& lcd = m_board.lcd();
 		const auto& vram = lcd.memory();
 		const uint32_t mask = static_cast<uint32_t>(vram.size()) - 1;
-		const int pitch = lcd.configCr() + 1;
+		const int pitch = lcd.configAp() ? lcd.configAp() : lcd.configCr() + 1;
 		for (int col = 0; col < 53; ++col)
 		{
-			const uint8_t ch = vram[(lcd.scrollSad1() + _row * pitch + col) & mask];
+			auto ch = vram[(lcd.scrollSad1() + _row * pitch + col) & mask];
+			// The JD-990 puts reverse-video glyphs at the ASCII code plus 0x80.
+			if (_decodeInverse)
+				ch &= 0x7f;
 			_out[col] = static_cast<char>(ch >= 0x20 && ch < 0x7f ? ch : ' ');
 		}
 		_out[53] = 0;
+	}
+
+	std::string UiDriver::selectedWaveParameter()
+	{
+		constexpr uint8_t waveScreen = 0x07;
+		if (currentScreen() != waveScreen || !mapFields(waveScreen))
+			return {};
+
+		// Names match the seven cursor ordinals in JD-990 firmware 1.05.
+		constexpr const char* labels[] = {"Wave Source", "Waveform", "FXM Color", "FXM Depth",
+			"Sync Slave Switch", "Tone Delay Mode", "Tone Delay Time"};
+		const auto ordinal = m_board.sram()[kCursorOrdinal];
+		if (!ordinal || ordinal > std::size(labels))
+			return {};
+
+		for (int i = 0; i < m_fieldMap.count; ++i)
+		{
+			const auto& field = m_fieldMap.fields[i];
+			if (field.ordinal != ordinal)
+				continue;
+
+			char row[54];
+			readTextRow(field.cy, row, true);
+			const auto end = field.cx1 == 52 ? 53 : field.cx1;
+			std::string value(row + field.cx0, row + end);
+			const auto first = value.find_first_not_of(' ');
+			std::string selected = labels[ordinal - 1];
+			if (first == std::string::npos)
+				return selected;
+
+			selected += ", " + value.substr(first, value.find_last_not_of(' ') - first + 1);
+			if (ordinal == 2)
+			{
+				readTextRow(4, row);
+				const std::string waveformRow(row, 27);
+				const auto open = waveformRow.find('[');
+				const auto close = waveformRow.find(']');
+				if (open != std::string::npos && close != std::string::npos && open < close)
+				{
+					const auto nameEnd = waveformRow.find_last_not_of(' ', close - 1);
+					if (nameEnd != std::string::npos && nameEnd > open)
+						selected += ", " + waveformRow.substr(open + 1, nameEnd - open);
+				}
+			}
+			return selected;
+		}
+		return {};
 	}
 
 	bool UiDriver::isPaletteScreen() const

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "firmwareHacks.h"
@@ -97,6 +98,9 @@ namespace jadeLib::fw
 		// work-nudge timeouts.
 		void process();
 
+		// Current Patch/WG Wave cursor and the value printed by the firmware.
+		std::string selectedWaveParameter();
+
 	private:
 		// Per-screen cursor spans read from the firmware field/formatter tables.
 		struct FieldMap
@@ -161,7 +165,7 @@ namespace jadeLib::fw
 		void tapKey(int _row, int _col);
 		void jumpTap(int _row, int _col);
 		void jumpAdvance();
-		void readTextRow(int _row, char (&_out)[54]) const;
+		void readTextRow(int _row, char (&_out)[54], bool _decodeInverse = false) const;
 		bool isPaletteScreen() const;
 		int paletteTone() const;
 		uint32_t paletteParameterSignature() const;
