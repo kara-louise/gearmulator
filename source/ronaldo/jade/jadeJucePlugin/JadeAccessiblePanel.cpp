@@ -2,6 +2,8 @@
 #include "JadeAudioMidiSettings.h"
 #include "JadeProcessor.h"
 
+#include "jadeLib/jadeSysex.h"
+
 #include <algorithm>
 
 #if JADE_USE_PRISM
@@ -91,6 +93,72 @@ namespace jadeJucePlugin
 		juce::String shortcutProperty(size_t _index)
 		{
 			return "accessiblePanelKey" + juce::String(static_cast<int>(_index));
+		}
+
+		juce::String patchParameterSpeech(const Controller& _controller, const jadeLib::PatchSelection& _selection)
+		{
+			if (_selection.index < 0)
+				return {};
+			uint8_t page = 0, part = 0;
+			uint32_t index = 0;
+			const auto address = jadeLib::sysex::makeAddress(jadeLib::sysex::AreaTempPatch, 0, 0, 0)
+				+ static_cast<uint32_t>(_selection.index);
+			if (!Controller::addressToParam(address, page, index, part))
+				return {};
+
+			const auto& descriptions = _controller.getParameterDescriptions().getDescriptions();
+			const auto description = std::find_if(descriptions.begin(), descriptions.end(), [&](const auto& _d)
+			{
+				return _d.page == page && (_d.index == index
+					|| (_d.index + 1 == index && Controller::is14Bit(page, _d.index)));
+			});
+			if (description == descriptions.end())
+				return {};
+
+			juce::String name(description->name);
+			if (name.startsWith("Tone"))
+				name = name.substring(5);
+			else if (name.startsWith("Patch"))
+				name = name.substring(5);
+
+			// Expand the abbreviations shared by parameter families before splitting the identifier.
+			name = name.replace("PEnv", "PitchEnvelope").replace("TvfEnv", "TvfEnvelope")
+				.replace("TvaEnv", "TvaEnvelope").replace("Cs1", "ControlSource1")
+				.replace("Cs2", "ControlSource2");
+			if (name == "Wave")
+				name = "Waveform";
+			if (name.startsWith("Name"))
+				name = "PatchNameCharacter" + name.substring(4);
+
+			using Characters = juce::CharacterFunctions;
+			juce::String spaced;
+			for (int i = 0; i < name.length(); ++i)
+			{
+				const auto ch = name[i];
+				if (i > 0 && ((Characters::isUpperCase(ch)
+					&& (Characters::isLowerCase(name[i - 1]) || Characters::isDigit(name[i - 1])))
+					|| (Characters::isDigit(ch) && !Characters::isDigit(name[i - 1]))))
+					spaced += " ";
+				spaced += juce::String::charToString(ch);
+			}
+
+			const std::pair<const char*, const char*> terms[] = {
+				{"Fxm", "FXM"}, {"Fx", "Effects"}, {"Tvf", "TVF"}, {"Tva", "TVA"},
+				{"Lfo", "LFO"}, {"Sw", "Switch"}, {"Velo", "Velocity"}, {"KF", "Key Follow"},
+				{"Ctrl", "Control"}, {"Src", "Source"}, {"Dest", "Destination"}
+			};
+			auto words = juce::StringArray::fromTokens(spaced, false);
+			for (auto& word : words)
+				for (const auto& [abbreviation, expansion] : terms)
+					if (word == abbreviation)
+					{
+						word = expansion;
+						break;
+					}
+			auto label = words.joinIntoString(" ");
+			if (!_selection.value.empty())
+				label += ", " + juce::String(_selection.value);
+			return label;
 		}
 
 		class ShortcutSettings final : public juce::Component
@@ -358,10 +426,10 @@ namespace jadeJucePlugin
 			m_displayText.setCaretPosition(juce::jmin(caret, text.length()));
 			deferPanelAnnouncement();
 		});
-		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const std::string& _text)
+		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const jadeLib::PatchSelection& _selection)
 		{
-			m_selectedParameter = juce::String(_text);
-			if (m_announceWaveSelection)
+			m_selectedParameter = patchParameterSpeech(m_controller, _selection);
+			if (m_announcePatchSelection)
 				deferPanelAnnouncement();
 			if (isTimerRunning(readSelection) && m_selectedParameter.containsChar(','))
 			{
@@ -412,7 +480,7 @@ namespace jadeJucePlugin
 		else if (_timer == readSelection)
 		{
 			if (hasKeyboardFocus(true))
-				speakDisplay(m_selectedParameter.isEmpty() ? juce::String("Selected parameter readout is available on the Patch Wave page.")
+				speakDisplay(m_selectedParameter.isEmpty() ? juce::String("Selected parameter readout is available on patch edit pages.")
 					: m_selectedParameter + ", value unavailable.");
 		}
 		else
@@ -457,10 +525,10 @@ namespace jadeJucePlugin
 			m_displayBeforePress = m_displayText.getText();
 			m_soundBeforePress = m_soundName.getText();
 			m_selectionBeforePress = m_selectedParameter;
-			m_announceWaveSelection = cursor && m_selectionBeforePress.isNotEmpty();
+			m_announcePatchSelection = cursor && m_selectionBeforePress.isNotEmpty();
 		}
 		else
-			m_announceWaveSelection = m_announceWaveSelection && cursor;
+			m_announcePatchSelection = m_announcePatchSelection && cursor;
 		const bool modeChange = button == Button::Perform || button == Button::Patch || button == Button::Rhythm;
 		m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
 		startTimer(announceDisplay, modeChange ? 850 : 320);
@@ -630,7 +698,7 @@ namespace jadeJucePlugin
 			stopTimer(announceDisplay);
 			stopTimer(readSelection);
 			if (m_selectedParameter.isEmpty())
-				speakDisplay("Selected parameter readout is available on the Patch Wave page.");
+				speakDisplay("Selected parameter readout is available on patch edit pages.");
 			else if (m_selectedParameter.containsChar(','))
 				speakDisplay(m_selectedParameter);
 			else
@@ -672,7 +740,7 @@ namespace jadeJucePlugin
 		if (!hasKeyboardFocus(true))
 			return;
 
-		if (m_announceWaveSelection && m_selectedParameter.isNotEmpty())
+		if (m_announcePatchSelection && m_selectedParameter.isNotEmpty())
 		{
 			if (m_selectedParameter != m_selectionBeforePress)
 				speakDisplay(m_selectedParameter.containsChar(',') ? m_selectedParameter

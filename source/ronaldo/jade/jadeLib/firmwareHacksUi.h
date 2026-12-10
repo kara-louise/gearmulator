@@ -11,6 +11,7 @@
 namespace jadeLib
 {
 	class Jade;
+	struct PatchSelection;
 }
 
 namespace jadeLib::fw
@@ -98,8 +99,8 @@ namespace jadeLib::fw
 		// work-nudge timeouts.
 		void process();
 
-		// Current Patch/WG Wave cursor and the value printed by the firmware.
-		std::string selectedWaveParameter();
+		// Current patch field address and the value printed by the firmware.
+		PatchSelection selectedPatchParameter();
 
 	private:
 		// Per-screen cursor spans read from the firmware field/formatter tables.
@@ -108,7 +109,7 @@ namespace jadeLib::fw
 			uint8_t scr = 0xff;
 			uint16_t slot = 0;	// per-screen persistent ordinal slot (0 = cache only)
 			int count = 0;
-			struct Field { uint8_t ordinal, cy, cx0, cx1; } fields[64];
+			struct Field { uint8_t ordinal, cy, cx0, cx1, width; uint16_t id; } fields[64];
 		};
 
 		struct Work
@@ -165,7 +166,7 @@ namespace jadeLib::fw
 		void tapKey(int _row, int _col);
 		void jumpTap(int _row, int _col);
 		void jumpAdvance();
-		void readTextRow(int _row, char (&_out)[54], bool _decodeInverse = false) const;
+		void readTextRow(int _row, char (&_out)[55], bool _decodeInverse = false) const;
 		bool isPaletteScreen() const;
 		int paletteTone() const;
 		uint32_t paletteParameterSignature() const;

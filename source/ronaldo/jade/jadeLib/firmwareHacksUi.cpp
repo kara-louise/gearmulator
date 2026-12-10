@@ -356,13 +356,13 @@ namespace jadeLib::fw
 		m_board.isp().panelSetBit(_row, _col, true);
 	}
 
-	void UiDriver::readTextRow(const int _row, char (&_out)[54], const bool _decodeInverse) const
+	void UiDriver::readTextRow(const int _row, char (&_out)[55], const bool _decodeInverse) const
 	{
 		const auto& lcd = m_board.lcd();
 		const auto& vram = lcd.memory();
 		const uint32_t mask = static_cast<uint32_t>(vram.size()) - 1;
 		const int pitch = lcd.configAp() ? lcd.configAp() : lcd.configCr() + 1;
-		for (int col = 0; col < 53; ++col)
+		for (int col = 0; col < 54; ++col)
 		{
 			auto ch = vram[(lcd.scrollSad1() + _row * pitch + col) & mask];
 			// The JD-990 puts reverse-video glyphs at the ASCII code plus 0x80.
@@ -370,39 +370,39 @@ namespace jadeLib::fw
 				ch &= 0x7f;
 			_out[col] = static_cast<char>(ch >= 0x20 && ch < 0x7f ? ch : ' ');
 		}
-		_out[53] = 0;
+		_out[54] = 0;
 	}
 
-	std::string UiDriver::selectedWaveParameter()
+	PatchSelection UiDriver::selectedPatchParameter()
 	{
-		constexpr uint8_t waveScreen = 0x07;
-		if (currentScreen() != waveScreen || !mapFields(waveScreen))
+		const auto screen = currentScreen();
+		if (screen < PatchCommonGeneralScreenId || screen > 0x14 || !mapFields(screen))
 			return {};
 
-		// Names match the seven cursor ordinals in JD-990 firmware 1.05.
-		constexpr const char* labels[] = {"Wave Source", "Waveform", "FXM Color", "FXM Depth",
-			"Sync Slave Switch", "Tone Delay Mode", "Tone Delay Time"};
 		const auto ordinal = m_board.sram()[kCursorOrdinal];
-		if (!ordinal || ordinal > std::size(labels))
-			return {};
-
 		for (int i = 0; i < m_fieldMap.count; ++i)
 		{
 			const auto& field = m_fieldMap.fields[i];
 			if (field.ordinal != ordinal)
 				continue;
 
-			char row[54];
+			const auto storage = fieldStorageOffset(field.id);
+			const auto index = storage < 0 ? -1 : tempPatchPublicIndex(static_cast<uint16_t>(storage));
+			if (index < 0)
+				return {};
+
+			char row[55];
 			readTextRow(field.cy, row, true);
-			const auto end = field.cx1 == 52 ? 53 : field.cx1;
+			const auto end = std::min<int>(54, field.cx0 + field.width);
 			std::string value(row + field.cx0, row + end);
 			const auto first = value.find_first_not_of(' ');
-			std::string selected = labels[ordinal - 1];
-			if (first == std::string::npos)
-				return selected;
+			if (first != std::string::npos)
+				value = value.substr(first, value.find_last_not_of(' ') - first + 1);
+			else
+				value = index < 16 && field.width == 1 ? "space" : "";
 
-			selected += ", " + value.substr(first, value.find_last_not_of(' ') - first + 1);
-			if (ordinal == 2)
+			// The wave number spans two bytes and has a separate LCD name.
+			if (field.id == 215 && !value.empty())
 			{
 				readTextRow(4, row);
 				const std::string waveformRow(row, 27);
@@ -412,10 +412,10 @@ namespace jadeLib::fw
 				{
 					const auto nameEnd = waveformRow.find_last_not_of(' ', close - 1);
 					if (nameEnd != std::string::npos && nameEnd > open)
-						selected += ", " + waveformRow.substr(open + 1, nameEnd - open);
+						value += ", " + waveformRow.substr(open + 1, nameEnd - open);
 				}
 			}
-			return selected;
+			return {index, std::move(value)};
 		}
 		return {};
 	}
@@ -432,7 +432,7 @@ namespace jadeLib::fw
 
 	int UiDriver::paletteTone() const
 	{
-		char status[54];
+		char status[55];
 		readTextRow(9, status);
 		const char* tone = std::strstr(status, "Tone");
 		if (!tone || tone[4] < 'A' || tone[4] > 'D')
@@ -749,7 +749,7 @@ namespace jadeLib::fw
 			// The cursor's right border occupies the cell after the text. Match
 			// the old graphics-map extent, clipped to the clickable LCD columns.
 			m_fieldMap.fields[m_fieldMap.count++] = {static_cast<uint8_t>(ordinal), cy, cx,
-				static_cast<uint8_t>(std::min(52, cx + width))};
+				static_cast<uint8_t>(std::min(52, cx + width)), width, read16(record)};
 		}
 		if (!m_fieldMap.count)
 			return false;
@@ -774,7 +774,7 @@ namespace jadeLib::fw
 			// Title row: patch-edit screens show the tone selection as
 			// "Tone A---" at the right edge; a click on one of the four slot
 			// cells taps the corresponding TSL (tone select) key.
-			char row0[54];
+			char row0[55];
 			readTextRow(0, row0);
 			for (int pos = 0; pos + 9 <= 53; ++pos)
 			{
