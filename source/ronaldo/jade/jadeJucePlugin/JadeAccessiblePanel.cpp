@@ -361,6 +361,8 @@ namespace jadeJucePlugin
 		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const std::string& _text)
 		{
 			m_selectedParameter = juce::String(_text);
+			if (m_announceWaveSelection)
+				deferPanelAnnouncement();
 			if (isTimerRunning(readSelection) && m_selectedParameter.containsChar(','))
 			{
 				stopTimer(readSelection);
@@ -446,13 +448,19 @@ namespace jadeJucePlugin
 	void AccessiblePanel::pressPanelButton(size_t _index)
 	{
 		stopTimer(readSelection);
+		using Button = jadeLib::Button;
+		const auto button = static_cast<Button>(_index);
+		const bool cursor = button == Button::CursorUp || button == Button::CursorDown
+			|| button == Button::CursorLeft || button == Button::CursorRight;
 		if (!isTimerRunning(announceDisplay))
 		{
 			m_displayBeforePress = m_displayText.getText();
 			m_soundBeforePress = m_soundName.getText();
+			m_selectionBeforePress = m_selectedParameter;
+			m_announceWaveSelection = cursor && m_selectionBeforePress.isNotEmpty();
 		}
-		using Button = jadeLib::Button;
-		const auto button = static_cast<Button>(_index);
+		else
+			m_announceWaveSelection = m_announceWaveSelection && cursor;
 		const bool modeChange = button == Button::Perform || button == Button::Patch || button == Button::Rhythm;
 		m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
 		startTimer(announceDisplay, modeChange ? 850 : 320);
@@ -663,6 +671,14 @@ namespace jadeJucePlugin
 	{
 		if (!hasKeyboardFocus(true))
 			return;
+
+		if (m_announceWaveSelection && m_selectedParameter.isNotEmpty())
+		{
+			if (m_selectedParameter != m_selectionBeforePress)
+				speakDisplay(m_selectedParameter.containsChar(',') ? m_selectedParameter
+					: m_selectedParameter + ", value unavailable.");
+			return;
+		}
 
 		const auto display = m_displayText.getText();
 		const auto previousRows = juce::StringArray::fromLines(m_displayBeforePress);

@@ -66,6 +66,8 @@ namespace jadeJucePlugin
 		baseLib::EventListener<std::string> m_displayListener;
 		baseLib::EventListener<std::string> m_selectionListener;
 		juce::String m_selectedParameter;
+		juce::String m_selectionBeforePress;
+		bool m_announceWaveSelection = false;
 		std::unique_ptr<Speech> m_speech;
 		juce::String m_displayBeforePress;
 		juce::String m_soundBeforePress;
