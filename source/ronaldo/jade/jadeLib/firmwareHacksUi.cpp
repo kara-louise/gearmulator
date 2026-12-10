@@ -373,10 +373,48 @@ namespace jadeLib::fw
 		_out[54] = 0;
 	}
 
-	PatchSelection UiDriver::selectedPatchParameter()
+	int UiDriver::selectionIndex(const SelectionRecord _record, const uint8_t _screen, const FieldMap::Field& _field) const
 	{
+		const auto storage = fieldStorageOffset(_field.id);
+		if (storage < 0)
+			return -1;
+		if (_record == SelectionRecord::Patch)
+			return tempPatchPublicIndex(static_cast<uint16_t>(storage));
+		if (_record == SelectionRecord::System)
+			return storage >= 0xccd2 && storage <= 0xccfd ? storage - 0xccd2 : -1;
+
+		const auto descriptor = kDescriptorBase + _field.id * kDescriptorSize;
+		const auto resolver = m_board.read8(descriptor) & 0x0f;
+		if (resolver == 1 || resolver == 3)
+			return storage >= 0xccfe && storage < 0xcd2e ? storage - 0xccfe : -1;
+		if (resolver != 2)
+			return -1;
+
+		// On the two part grids the same descriptors repeat in eight columns.
+		// Part General uses the currently selected context instead.
+		const int part = _screen == 0x25 || _screen == 0x26
+			? (_field.cx0 - 21) / 4
+			: static_cast<int>(m_board.sram()[kParameterContext]) - 1;
+		const auto offset = m_board.read8(descriptor + 6);
+		return part >= 0 && part < 8 && offset < 12 ? 0x30 + part * 12 + offset : -1;
+	}
+
+	ParameterSelection UiDriver::selectedParameter()
+	{
+		SelectionRecord record;
 		const auto screen = currentScreen();
-		if (screen < PatchCommonGeneralScreenId || screen > 0x14 || !mapFields(screen))
+		const bool rhythm = screen >= 0x2c && screen <= 0x3f;
+		if (screen >= PatchCommonGeneralScreenId && screen <= 0x14)
+			record = SelectionRecord::Patch;
+		else if (screen >= 0x23 && screen <= 0x29)
+			record = SelectionRecord::Performance;
+		else if (screen >= 0x40 && screen <= 0x45)
+			record = SelectionRecord::System;
+		else if (rhythm)
+			record = SelectionRecord::RhythmCommon;
+		else
+			return {};
+		if (!mapFields(screen))
 			return {};
 
 		const auto ordinal = m_board.sram()[kCursorOrdinal];
@@ -386,8 +424,18 @@ namespace jadeLib::fw
 			if (field.ordinal != ordinal)
 				continue;
 
-			const auto storage = fieldStorageOffset(field.id);
-			const auto index = storage < 0 ? -1 : tempPatchPublicIndex(static_cast<uint16_t>(storage));
+			int index;
+			if (rhythm)
+			{
+				const auto descriptor = kDescriptorBase + field.id * kDescriptorSize;
+				const auto resolver = m_board.read8(descriptor) & 0xf;
+				if (resolver < 6 || resolver > 8)
+					return {};
+				record = static_cast<SelectionRecord>(static_cast<int>(SelectionRecord::RhythmCommon) + resolver - 6);
+				index = m_board.read8(descriptor + 6);
+			}
+			else
+				index = selectionIndex(record, screen, field);
 			if (index < 0)
 				return {};
 
@@ -399,10 +447,14 @@ namespace jadeLib::fw
 			if (first != std::string::npos)
 				value = value.substr(first, value.find_last_not_of(' ') - first + 1);
 			else
-				value = index < 16 && field.width == 1 ? "space" : "";
+			{
+				const bool nameCharacter = record == SelectionRecord::RhythmKeyHeader ? index < 10
+					: record != SelectionRecord::RhythmKeyTone && record != SelectionRecord::System && index < 16;
+				value = nameCharacter && field.width == 1 ? "space" : "";
+			}
 
 			// The wave number spans two bytes and has a separate LCD name.
-			if (field.id == 215 && !value.empty())
+			if ((field.id == 215 || field.id == 379) && !value.empty())
 			{
 				readTextRow(4, row);
 				const std::string waveformRow(row, 27);
@@ -415,7 +467,7 @@ namespace jadeLib::fw
 						value += ", " + waveformRow.substr(open + 1, nameEnd - open);
 				}
 			}
-			return {index, std::move(value)};
+			return {record, index, std::move(value)};
 		}
 		return {};
 	}

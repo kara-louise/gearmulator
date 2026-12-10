@@ -326,12 +326,14 @@ namespace jadeLib
 				evSelectedParameterChanged({});
 				return true;
 			}
-			if (_size < 2 || _size > 128 || _payload[0] >= 128 || _payload[1] >= 128
-				|| !std::all_of(_payload + 2, _payload + _size, [](uint8_t byte)
+			if (_size < 3 || _size > 128 || _payload[0] > static_cast<uint8_t>(SelectionRecord::RhythmKeyTone)
+				|| _payload[1] >= 128 || _payload[2] >= 128
+				|| !std::all_of(_payload + 3, _payload + _size, [](uint8_t byte)
 					{ return byte >= 0x20 && byte <= 0x7e; }))
 				return false;
-			const int index = _payload[0] << 7 | _payload[1];
-			evSelectedParameterChanged({index, std::string(reinterpret_cast<const char*>(_payload + 2), _size - 2)});
+			const int index = _payload[1] << 7 | _payload[2];
+			evSelectedParameterChanged({static_cast<SelectionRecord>(_payload[0]), index,
+				std::string(reinterpret_cast<const char*>(_payload + 3), _size - 3)});
 			return true;
 		}
 
@@ -347,11 +349,12 @@ namespace jadeLib
 		end(data);
 	}
 
-	void SysexRemoteControl::sendSysexSelectedParameter(std::vector<synthLib::SMidiEvent>& _dst, const PatchSelection& _selection)
+	void SysexRemoteControl::sendSysexSelectedParameter(std::vector<synthLib::SMidiEvent>& _dst, const ParameterSelection& _selection)
 	{
 		auto& data = begin(_dst, CommandType::SelectedParameter);
 		if (_selection.index >= 0)
 		{
+			data.push_back(static_cast<uint8_t>(_selection.record));
 			data.push_back(static_cast<uint8_t>(_selection.index >> 7));
 			data.push_back(static_cast<uint8_t>(_selection.index & 0x7f));
 			data.insert(data.end(), _selection.value.begin(), _selection.value.end());

@@ -95,14 +95,89 @@ namespace jadeJucePlugin
 			return "accessiblePanelKey" + juce::String(static_cast<int>(_index));
 		}
 
-		juce::String patchParameterSpeech(const Controller& _controller, const jadeLib::PatchSelection& _selection)
+		// System firmware storage includes internal fields that the public record skips.
+		int systemParameterIndex(const int _offset)
+		{
+			if (_offset >= 4 && _offset <= 13)
+				return _offset - 3;
+			if (_offset >= 18 && _offset <= 20)
+				return _offset + 8;
+			if ((_offset >= 21 && _offset <= 23) || (_offset >= 35 && _offset <= 43))
+				return _offset - 6;
+			if (_offset >= 27 && _offset <= 34)
+				return _offset - 9;
+			return -1;
+		}
+
+		juce::String parameterSpeech(const Controller& _controller, const jadeLib::ParameterSelection& _selection)
 		{
 			if (_selection.index < 0)
 				return {};
+			using Record = jadeLib::SelectionRecord;
+			const auto value = _selection.value.empty() ? juce::String{} : ", " + juce::String(_selection.value);
+			int offset = _selection.index;
+			auto area = jadeLib::sysex::AreaTempPatch;
+			if (_selection.record == Record::Performance)
+				area = jadeLib::sysex::AreaTempPerf;
+			else if (_selection.record == Record::System)
+			{
+				constexpr const char* internalLabels[] = {"Receive Exclusive", "Device ID", "Stack"};
+				if (offset >= 24 && offset <= 26)
+					return internalLabels[offset - 24] + value;
+				offset = systemParameterIndex(offset);
+				if (offset < 0)
+					return {};
+				area = jadeLib::sysex::AreaSystem;
+			}
+			else if (_selection.record == Record::RhythmCommon)
+			{
+				if (offset < 16)
+					return "Rhythm Set Name Character " + juce::String(offset + 1) + value;
+				if (offset == 16 || offset == 17)
+					return juce::String(offset == 16 ? "Rhythm Set Level" : "Rhythm Set Pan") + value;
+				if (offset >= 36 && offset <= 57)
+				{
+					area = jadeLib::sysex::AreaTempPerf;
+					offset -= 11; // Shared chorus, delay and reverb fields.
+				}
+				else
+				{
+					constexpr int patchIndices[] = {
+						18, 20, 21, 22, 23,                     // Feel, bend and control sources
+						33, 34, 35, 36, 37, 38, 39,             // EQ
+						63, 64, 65, 66, 67, 68                  // Effects control
+					};
+					if (offset < 18 || offset >= 18 + static_cast<int>(std::size(patchIndices)))
+						return {};
+					offset = patchIndices[offset - 18];
+				}
+			}
+			else if (_selection.record == Record::RhythmKeyHeader)
+			{
+				if (offset < 10)
+					return "Rhythm Tone Name Character " + juce::String(offset + 1) + value;
+				constexpr const char* labels[] = {"Envelope Mode", "Mute Group", "Output Assign", "Effects Send Level"};
+				return offset < 10 + static_cast<int>(std::size(labels)) ? labels[offset - 10] + value : juce::String{};
+			}
+			else if (_selection.record == Record::RhythmKeyTone)
+			{
+				// Rhythm's tone record reorders the same synthesis parameters.
+				// These indices name the matching fields in Patch Tone A's public record.
+				constexpr int toneIndices[] = {
+					 0, -1,  2,  3,  4,  6,  7,  8,  9, 10, 11, 12, 64, 73, 13, 14,
+					15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 65, 74,
+					29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
+					45, 66, 75, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 59, 60, 61,
+					58, 62, 63, 68, 69, 70, 67, 71, 72, 56, 57, 76, 77, 78, 79, 80,
+					81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91
+				};
+				if (offset >= static_cast<int>(std::size(toneIndices)) || toneIndices[offset] < 0)
+					return {};
+				offset = static_cast<int>(jadeLib::fw::TempPatchCommonSize) + toneIndices[offset];
+			}
 			uint8_t page = 0, part = 0;
 			uint32_t index = 0;
-			const auto address = jadeLib::sysex::makeAddress(jadeLib::sysex::AreaTempPatch, 0, 0, 0)
-				+ static_cast<uint32_t>(_selection.index);
+			const auto address = jadeLib::sysex::makeAddress(area, 0, 0, 0) + static_cast<uint32_t>(offset);
 			if (!Controller::addressToParam(address, page, index, part))
 				return {};
 
@@ -120,6 +195,12 @@ namespace jadeJucePlugin
 				name = name.substring(5);
 			else if (name.startsWith("Patch"))
 				name = name.substring(5);
+			else if (name.startsWith("Perf"))
+				name = name.substring(4);
+			else if (name.startsWith("Sys"))
+				name = name.substring(3);
+			else if (name.startsWith("Part"))
+				name = "Part" + juce::String(static_cast<int>(part) + 1) + name.substring(4);
 
 			// Expand the abbreviations shared by parameter families before splitting the identifier.
 			name = name.replace("PEnv", "PitchEnvelope").replace("TvfEnv", "TvfEnvelope")
@@ -128,7 +209,8 @@ namespace jadeJucePlugin
 			if (name == "Wave")
 				name = "Waveform";
 			if (name.startsWith("Name"))
-				name = "PatchNameCharacter" + name.substring(4);
+				name = (_selection.record == Record::Performance ? "PerformanceNameCharacter" : "PatchNameCharacter")
+					+ name.substring(4);
 
 			using Characters = juce::CharacterFunctions;
 			juce::String spaced;
@@ -145,7 +227,8 @@ namespace jadeJucePlugin
 			const std::pair<const char*, const char*> terms[] = {
 				{"Fxm", "FXM"}, {"Fx", "Effects"}, {"Tvf", "TVF"}, {"Tva", "TVA"},
 				{"Lfo", "LFO"}, {"Sw", "Switch"}, {"Velo", "Velocity"}, {"KF", "Key Follow"},
-				{"Ctrl", "Control"}, {"Src", "Source"}, {"Dest", "Destination"}
+				{"Ctrl", "Control"}, {"Src", "Source"}, {"Dest", "Destination"},
+				{"Midi", "MIDI"}, {"Lcd", "LCD"}, {"Rx", "Receive"}, {"Eq", "EQ"}
 			};
 			auto words = juce::StringArray::fromTokens(spaced, false);
 			for (auto& word : words)
@@ -155,10 +238,7 @@ namespace jadeJucePlugin
 						word = expansion;
 						break;
 					}
-			auto label = words.joinIntoString(" ");
-			if (!_selection.value.empty())
-				label += ", " + juce::String(_selection.value);
-			return label;
+			return words.joinIntoString(" ") + value;
 		}
 
 		class ShortcutSettings final : public juce::Component
@@ -426,10 +506,10 @@ namespace jadeJucePlugin
 			m_displayText.setCaretPosition(juce::jmin(caret, text.length()));
 			deferPanelAnnouncement();
 		});
-		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const jadeLib::PatchSelection& _selection)
+		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const jadeLib::ParameterSelection& _selection)
 		{
-			m_selectedParameter = patchParameterSpeech(m_controller, _selection);
-			if (m_announcePatchSelection)
+			m_selectedParameter = parameterSpeech(m_controller, _selection);
+			if (m_announceSelection)
 				deferPanelAnnouncement();
 			if (isTimerRunning(readSelection) && m_selectedParameter.containsChar(','))
 			{
@@ -480,7 +560,7 @@ namespace jadeJucePlugin
 		else if (_timer == readSelection)
 		{
 			if (hasKeyboardFocus(true))
-				speakDisplay(m_selectedParameter.isEmpty() ? juce::String("Selected parameter readout is available on patch edit pages.")
+				speakDisplay(m_selectedParameter.isEmpty() ? juce::String("Selected parameter readout is available on Patch, Performance, Rhythm and System edit pages.")
 					: m_selectedParameter + ", value unavailable.");
 		}
 		else
@@ -525,10 +605,10 @@ namespace jadeJucePlugin
 			m_displayBeforePress = m_displayText.getText();
 			m_soundBeforePress = m_soundName.getText();
 			m_selectionBeforePress = m_selectedParameter;
-			m_announcePatchSelection = cursor && m_selectionBeforePress.isNotEmpty();
+			m_announceSelection = cursor && m_selectionBeforePress.isNotEmpty();
 		}
 		else
-			m_announcePatchSelection = m_announcePatchSelection && cursor;
+			m_announceSelection = m_announceSelection && cursor;
 		const bool modeChange = button == Button::Perform || button == Button::Patch || button == Button::Rhythm;
 		m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
 		startTimer(announceDisplay, modeChange ? 850 : 320);
@@ -698,7 +778,7 @@ namespace jadeJucePlugin
 			stopTimer(announceDisplay);
 			stopTimer(readSelection);
 			if (m_selectedParameter.isEmpty())
-				speakDisplay("Selected parameter readout is available on patch edit pages.");
+				speakDisplay("Selected parameter readout is available on Patch, Performance, Rhythm and System edit pages.");
 			else if (m_selectedParameter.containsChar(','))
 				speakDisplay(m_selectedParameter);
 			else
@@ -740,7 +820,7 @@ namespace jadeJucePlugin
 		if (!hasKeyboardFocus(true))
 			return;
 
-		if (m_announcePatchSelection && m_selectedParameter.isNotEmpty())
+		if (m_announceSelection && m_selectedParameter.isNotEmpty())
 		{
 			if (m_selectedParameter != m_selectionBeforePress)
 				speakDisplay(m_selectedParameter.containsChar(',') ? m_selectedParameter

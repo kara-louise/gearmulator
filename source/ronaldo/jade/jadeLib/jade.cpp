@@ -1238,7 +1238,7 @@ namespace jadeLib
 			SysexRemoteControl::sendSysexLcdText(m_pendingRemoteOut, text);
 			m_lcdSentText = std::move(text);
 		}
-		auto selection = m_lcd.isDisplayEnabled() ? m_ui->selectedPatchParameter() : PatchSelection{};
+		auto selection = m_lcd.isDisplayEnabled() ? m_ui->selectedParameter() : ParameterSelection{};
 		if (_force || selection != m_lcdSentSelection)
 		{
 			SysexRemoteControl::sendSysexSelectedParameter(m_pendingRemoteOut, selection);

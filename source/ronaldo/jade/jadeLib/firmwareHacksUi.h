@@ -11,7 +11,8 @@
 namespace jadeLib
 {
 	class Jade;
-	struct PatchSelection;
+	struct ParameterSelection;
+	enum class SelectionRecord : uint8_t;
 }
 
 namespace jadeLib::fw
@@ -99,8 +100,8 @@ namespace jadeLib::fw
 		// work-nudge timeouts.
 		void process();
 
-		// Current patch field address and the value printed by the firmware.
-		PatchSelection selectedPatchParameter();
+		// Current edit field and the value printed by the firmware.
+		ParameterSelection selectedParameter();
 
 	private:
 		// Per-screen cursor spans read from the firmware field/formatter tables.
@@ -111,6 +112,7 @@ namespace jadeLib::fw
 			int count = 0;
 			struct Field { uint8_t ordinal, cy, cx0, cx1, width; uint16_t id; } fields[64];
 		};
+		int selectionIndex(SelectionRecord _record, uint8_t _screen, const FieldMap::Field& _field) const;
 
 		struct Work
 		{
