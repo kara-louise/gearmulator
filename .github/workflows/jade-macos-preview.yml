@@ -1,0 +1,75 @@
+name: Jade macOS preview
+on:
+  push:
+    branches: [jade-macos-preview]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Fetch pinned Prism SDK and notices
+        run: |
+          curl -fLsS --retry 3 https://github.com/ethindp/prism/releases/download/v0.18.4/prism-macos-universal.zip -o prism.zip
+          echo '838195f8e671b85fcea5c7239e27dd15a30e2cac1e320df4288e16a3c49391be  prism.zip' | shasum -a 256 -c
+          unzip -q prism.zip -d prism-sdk
+          curl -fLsS --retry 3 https://codeload.github.com/ethindp/prism/tar.gz/refs/tags/v0.18.4 -o prism-source.tar.gz
+          mkdir prism-source
+          tar -xzf prism-source.tar.gz --strip-components 1 -C prism-source
+      - name: Build Jade
+        run: |
+          options=()
+          for synth in OSIRUS OSTIRUS VAVRA XENIA NODALRED2X JE8086 88EMU SXX330 OL3S CANDYVERB DIGISPACE; do
+            options+=("-Dgearmulator_SYNTH_${synth}=OFF")
+          done
+          for format in VST2 AU CLAP LV2; do
+            options+=("-Dgearmulator_BUILD_JUCEPLUGIN_${format}=OFF")
+          done
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -Dgearmulator_BUILD_INSTALLER=OFF -Dgearmulator_COMPONENT_DSPBRIDGE=OFF \
+            -Dgearmulator_BUILD_JUCEPLUGIN_VST3=ON -Dgearmulator_BUILD_JUCEPLUGIN_Standalone=ON \
+            -Dgearmulator_JADE_ACCESSIBLE_PREVIEW=ON \
+            "-Dgearmulator_JADE_PRISM_SDK=$PWD/prism-sdk/dynamic/release" "${options[@]}"
+          cmake --build build --target jadeJucePlugin_VST3 jadeJucePlugin_Standalone --parallel 3
+      - name: Assemble and verify preview
+        run: |
+          stage="$RUNNER_TEMP/Jade accessibility preview"
+          mkdir -p "$stage/Licences/Prism"
+          cp LICENSE.md "$stage/Licences/Jade.md"
+          cp -R prism-source/LICENSE prism-source/NOTICE prism-source/LICENSES "$stage/Licences/Prism/"
+          cp scripts/jade-macos-preview.md "$stage/Read me.md"
+          for extension in app vst3; do
+            built="$(find build -type d -name "Jade.$extension" -print -quit)"
+            test -n "$built"
+            bundle="$stage/Jade.$extension"
+            ditto "$built" "$bundle"
+            frameworks="$bundle/Contents/Frameworks"
+            mkdir -p "$frameworks"
+            prism="$frameworks/libprism.dylib"
+            cp -L prism-sdk/dynamic/release/lib/libprism.dylib "$prism"
+            test -f "$bundle/Contents/Info.plist"
+            executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
+            lipo -verify_arch arm64 x86_64 "$bundle/Contents/MacOS/$executable"
+            lipo -verify_arch arm64 x86_64 "$prism"
+            otool -L "$prism"
+            codesign --force --sign - "$prism"
+            codesign --force --sign - "$bundle"
+            codesign --verify --deep --strict --verbose=2 "$bundle"
+          done
+          git rev-parse HEAD > "$stage/Source commit.txt"
+          ditto -c -k --sequesterRsrc --keepParent "$stage" "$RUNNER_TEMP/Jade-macOS.zip"
+          unzip -tq "$RUNNER_TEMP/Jade-macOS.zip"
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/Jade-macOS.zip" \
+            -out "$RUNNER_TEMP/Jade-macOS.cms" .github/jade-preview-recipient.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jade-macos-preview-encrypted
+          path: ${{ runner.temp }}/Jade-macOS.cms
+          compression-level: 0
+          retention-days: 3

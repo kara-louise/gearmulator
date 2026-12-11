@@ -64,7 +64,11 @@ namespace jadeJucePlugin
 	juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor()
 	{
 #if JucePlugin_IsSynth
-		if (juce::SystemStats::getEnvironmentVariable("JADE_ACCESSIBLE_PANEL", "0") == "1")
+		const auto* defaultPanel = "0";
+#if defined(JADE_ACCESSIBLE_PREVIEW)
+		defaultPanel = "1";
+#endif
+		if (juce::SystemStats::getEnvironmentVariable("JADE_ACCESSIBLE_PANEL", defaultPanel) == "1")
 			return new AccessiblePanel(*this, static_cast<Controller&>(getController()));
 #endif
 		return Processor::createEditor();

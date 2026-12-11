@@ -3,6 +3,7 @@
 #include "JadeProcessor.h"
 
 #include "jadeLib/jadeSysex.h"
+#include "synthLib/os.h"
 
 #include <algorithm>
 
@@ -382,8 +383,16 @@ namespace jadeJucePlugin
 #if JADE_USE_PRISM
 		Speech()
 		{
-			const auto module = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
-			if (!m_prism.open(module.getSiblingFile("prism.dll").getFullPathName()))
+			const auto modulePath = synthLib::getModuleFilePath();
+			if (modulePath.empty())
+				return;
+			const auto moduleDirectory = juce::File(juce::String(modulePath)).getParentDirectory();
+#if JUCE_MAC
+			const auto library = moduleDirectory.getSiblingFile("Frameworks").getChildFile("libprism.dylib");
+#else
+			const auto library = moduleDirectory.getChildFile("prism.dll");
+#endif
+			if (!m_prism.open(library.getFullPathName()))
 				return;
 			const auto init = load<decltype(&prism_init)>("prism_init");
 			m_shutdown = load<decltype(m_shutdown)>("prism_shutdown");
