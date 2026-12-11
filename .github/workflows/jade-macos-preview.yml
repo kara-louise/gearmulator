@@ -4,6 +4,9 @@ on:
     branches: [jade-macos-preview]
 permissions:
   contents: read
+concurrency:
+  group: jade-macos-preview
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-15
@@ -45,7 +48,7 @@ jobs:
           cp -R prism-source/LICENSE prism-source/NOTICE prism-source/LICENSES "$stage/Licences/Prism/"
           cp scripts/jade-macos-preview.md "$stage/Read me.md"
           for extension in app vst3; do
-            built="$(find build -type d -name "Jade.$extension" -print -quit)"
+            built="$(find bin/plugins/Release -type d -name "Jade.$extension" -print -quit)"
             test -n "$built"
             bundle="$stage/Jade.$extension"
             ditto "$built" "$bundle"

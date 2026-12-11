@@ -6,7 +6,7 @@ This is a test build of The Usual Suspects’ JD-990 emulator with an accessible
 
 1. Extract the whole ZIP. Start with Jade.app for a standalone test.
 2. Jade needs the JD-990 firmware and three internal wave ROMs. Use your own ROM files in `~/Documents/The Usual Suspects/Jade/roms`. The ZIP contains no ROMs.
-3. For a DAW test, copy the entire Jade.vst3 bundle to `~/Library/Audio/Plug-Ins/VST3` and rescan in the host. The preview has the official Jade plug-in ID. If you already use Jade, keep the original installed and try the standalone preview first.
+3. For a DAW test, copy the entire Jade.vst3 bundle to `~/Library/Audio/Plug-Ins/VST3` and rescan in the host. The preview has the same plug-in ID as official Jade. If you already use Jade, start with the standalone app. To test the VST3, back up the original bundle outside your host’s scan paths first, then restore it after testing.
 4. The accessible panel opens by default. On the standalone build, use Audio and MIDI Settings to select your devices. In the plug-in, audio and MIDI come from the host.
 
 ## VoiceOver checks
