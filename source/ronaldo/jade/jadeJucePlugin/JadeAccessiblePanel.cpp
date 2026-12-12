@@ -377,6 +377,26 @@ namespace jadeJucePlugin
 			}
 			return spokenRows.joinIntoString(". ");
 		}
+
+		juce::String displayHeading(const juce::String& _display)
+		{
+			const auto rows = juce::StringArray::fromLines(_display);
+			if (rows[1].trim() == "Utility")
+				return "Utility";
+
+			const auto top = rows[0].trim();
+			// The top row groups the heading, subpage and live status in columns.
+			const auto firstGap = top.indexOf("  ");
+			if (firstGap < 0)
+				return top;
+
+			const auto context = top.substring(firstGap).trimStart();
+			const auto subpage = context.upToFirstOccurrenceOf("  ", false, false);
+			auto heading = top.substring(0, firstGap);
+			if (subpage == "Play")
+				heading = heading.upToFirstOccurrenceOf(" [", false, false);
+			return (heading + " " + subpage).trim();
+		}
 	}
 
 	class AccessiblePanel::Speech
@@ -523,9 +543,9 @@ namespace jadeJucePlugin
 		});
 		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const jadeLib::ParameterSelection& _selection)
 		{
+			m_parameterSelection = _selection;
 			m_selectedParameter = parameterSpeech(m_controller, _selection);
-			if (m_announceSelection)
-				deferPanelAnnouncement();
+			deferPanelAnnouncement();
 			if (isTimerRunning(readSelection) && m_selectedParameter.containsChar(','))
 			{
 				stopTimer(readSelection);
@@ -613,17 +633,17 @@ namespace jadeJucePlugin
 		stopTimer(readSelection);
 		using Button = jadeLib::Button;
 		const auto button = static_cast<Button>(_index);
-		const bool cursor = button == Button::CursorUp || button == Button::CursorDown
-			|| button == Button::CursorLeft || button == Button::CursorRight;
+		const bool valueButton = button == Button::Inc || button == Button::Dec;
 		if (!isTimerRunning(announceDisplay))
 		{
-			m_displayBeforePress = m_displayText.getText();
+			m_headingBeforePress = displayHeading(m_displayText.getText());
 			m_soundBeforePress = m_soundName.getText();
 			m_selectionBeforePress = m_selectedParameter;
-			m_announceSelection = cursor && m_selectionBeforePress.isNotEmpty();
+			m_parameterBeforePress = m_parameterSelection;
+			m_valueAdjustment = valueButton;
 		}
 		else
-			m_announceSelection = m_announceSelection && cursor;
+			m_valueAdjustment = m_valueAdjustment && valueButton;
 		const bool modeChange = button == Button::Perform || button == Button::Patch || button == Button::Rhythm;
 		m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
 		startTimer(announceDisplay, modeChange ? 850 : 320);
@@ -891,33 +911,29 @@ namespace jadeJucePlugin
 		if (!hasKeyboardFocus(true))
 			return;
 
-		if (m_announceSelection && m_selectedParameter.isNotEmpty())
-		{
-			if (m_selectedParameter != m_selectionBeforePress)
-				speakDisplay(m_selectedParameter.containsChar(',') ? m_selectedParameter
-					: m_selectedParameter + ", value unavailable.");
-			return;
-		}
-
-		const auto display = m_displayText.getText();
-		const auto previousRows = juce::StringArray::fromLines(m_displayBeforePress);
-		const auto currentRows = juce::StringArray::fromLines(display);
-		juce::StringArray changedRows;
-		if (!currentRows.isEmpty() && currentRows[0] == previousRows[0])
-		{
-			for (int row = 1; row < currentRows.size(); ++row)
-			{
-				if (currentRows[row].isNotEmpty() && currentRows[row] != previousRows[row])
-					changedRows.add(currentRows[row]);
-			}
-		}
+		const auto heading = displayHeading(m_displayText.getText());
+		const bool pageChanged = heading.isNotEmpty() && heading != m_headingBeforePress;
 		const auto sound = m_soundName.getText();
 		const bool soundChanged = sound != m_soundBeforePress && sound != "Sound name unavailable";
-		if (changedRows.isEmpty() && (display != m_displayBeforePress || !soundChanged))
-			changedRows.add(display);
-		if (soundChanged)
-			changedRows.insert(0, "Current sound: " + sound);
-		speakDisplay(changedRows.joinIntoString("\n"));
+		juce::StringArray summary;
+		if (pageChanged)
+			summary.add(heading);
+		if (m_selectedParameter.isNotEmpty() && (pageChanged || m_selectedParameter != m_selectionBeforePress))
+		{
+			const bool sameParameter = m_parameterSelection.record == m_parameterBeforePress.record
+				&& m_parameterSelection.index == m_parameterBeforePress.index;
+			if (m_valueAdjustment && !pageChanged && sameParameter && m_selectionBeforePress.isNotEmpty())
+			{
+				if (!m_parameterSelection.value.empty())
+					summary.add(juce::String(m_parameterSelection.value));
+			}
+			else
+				summary.add(m_selectedParameter);
+		}
+		else if (soundChanged)
+			summary.add("Current sound: " + sound);
+		if (!summary.isEmpty())
+			speakDisplay(summary.joinIntoString(". "));
 	}
 
 	void AccessiblePanel::speakDisplay(const juce::String& _text)

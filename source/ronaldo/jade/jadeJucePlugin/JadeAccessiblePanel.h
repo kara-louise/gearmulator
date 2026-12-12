@@ -71,9 +71,11 @@ namespace jadeJucePlugin
 		baseLib::EventListener<jadeLib::ParameterSelection> m_selectionListener;
 		juce::String m_selectedParameter;
 		juce::String m_selectionBeforePress;
-		bool m_announceSelection = false;
+		jadeLib::ParameterSelection m_parameterSelection;
+		jadeLib::ParameterSelection m_parameterBeforePress;
+		bool m_valueAdjustment = false;
 		std::unique_ptr<Speech> m_speech;
-		juce::String m_displayBeforePress;
+		juce::String m_headingBeforePress;
 		juce::String m_soundBeforePress;
 		double m_announcementDeadline = 0;
 	};
