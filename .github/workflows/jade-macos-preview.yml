@@ -30,16 +30,16 @@ jobs:
           for synth in OSIRUS OSTIRUS VAVRA XENIA NODALRED2X JE8086 88EMU SXX330 OL3S CANDYVERB DIGISPACE; do
             options+=("-Dgearmulator_SYNTH_${synth}=OFF")
           done
-          for format in VST2 AU CLAP LV2; do
+          for format in VST2 VST3 CLAP LV2; do
             options+=("-Dgearmulator_BUILD_JUCEPLUGIN_${format}=OFF")
           done
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -Dgearmulator_BUILD_INSTALLER=OFF -Dgearmulator_COMPONENT_DSPBRIDGE=OFF \
-            -Dgearmulator_BUILD_JUCEPLUGIN_VST3=ON -Dgearmulator_BUILD_JUCEPLUGIN_Standalone=ON \
+            -Dgearmulator_BUILD_JUCEPLUGIN_AU=ON -Dgearmulator_BUILD_JUCEPLUGIN_Standalone=ON \
             -Dgearmulator_JADE_ACCESSIBLE_PREVIEW=ON \
             "-Dgearmulator_JADE_PRISM_SDK=$PWD/prism-sdk/dynamic/release" "${options[@]}"
-          cmake --build build --target jadeJucePlugin_VST3 jadeJucePlugin_Standalone --parallel 4
+          cmake --build build --target jadeJucePlugin_AU jadeJucePlugin_Standalone --parallel 4
       - name: Assemble and verify preview
         run: |
           stage="$RUNNER_TEMP/Jade accessibility preview"
@@ -47,7 +47,7 @@ jobs:
           cp LICENSE.md "$stage/Licences/Jade.md"
           cp -R prism-source/LICENSE prism-source/NOTICE prism-source/LICENSES "$stage/Licences/Prism/"
           cp scripts/jade-macos-preview.md "$stage/Read me.md"
-          for extension in app vst3; do
+          for extension in app component; do
             built="$(find bin/plugins/Release -type d -name "Jade.$extension" -print -quit)"
             test -n "$built"
             bundle="$stage/Jade.$extension"
@@ -68,11 +68,26 @@ jobs:
             codesign --force --sign - "$bundle"
             codesign --verify --deep --strict --verbose=2 "$bundle"
           done
+          plist="$stage/Jade.component/Contents/Info.plist"
+          for entry in type:aumu subtype:Tjad manufacturer:TusP; do
+            key="${entry%:*}"
+            expected="${entry#*:}"
+            actual="$(/usr/libexec/PlistBuddy -c "Print :AudioComponents:0:$key" "$plist")"
+            test "$actual" = "$expected"
+          done
           git rev-parse HEAD > "$stage/Source commit.txt"
           ditto -c -k --sequesterRsrc --keepParent "$stage" "$RUNNER_TEMP/Jade-macOS.zip"
           unzip -tq "$RUNNER_TEMP/Jade-macOS.zip"
           "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/Jade-macOS.zip" \
             -out "$RUNNER_TEMP/Jade-macOS.cms" .github/jade-preview-recipient.pem
+      - name: Check Audio Unit with auval
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          components="$HOME/Library/Audio/Plug-Ins/Components"
+          mkdir -p "$components"
+          ditto "$RUNNER_TEMP/Jade accessibility preview/Jade.component" "$components/Jade.component"
+          auval -v aumu Tjad TusP
       - uses: actions/upload-artifact@v4
         with:
           name: jade-macos-preview-encrypted
