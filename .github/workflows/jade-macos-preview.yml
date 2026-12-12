@@ -87,7 +87,14 @@ jobs:
           components="$HOME/Library/Audio/Plug-Ins/Components"
           mkdir -p "$components"
           ditto "$RUNNER_TEMP/Jade accessibility preview/Jade.component" "$components/Jade.component"
-          auval -v aumu Tjad TusP
+          # Allow the system registrar time to discover a newly installed component.
+          for attempt in 1 2 3 4; do
+            sleep 5
+            if auvaltool -v aumu Tjad TusP; then
+              exit 0
+            fi
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: jade-macos-preview-encrypted
