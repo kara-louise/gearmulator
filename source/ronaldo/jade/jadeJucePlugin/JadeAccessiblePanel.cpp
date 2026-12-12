@@ -3,6 +3,7 @@
 #include "JadeProcessor.h"
 
 #include "jadeLib/jadeSysex.h"
+#include "synthLib/os.h"
 
 #include <algorithm>
 
@@ -19,6 +20,7 @@ namespace jadeJucePlugin
 		const juce::KeyPress readDisplayKey('D', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress readParameterKey('P', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress readSoftButtonsKey('S', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
+		const juce::KeyPress readPanelLightsKey('L', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress keyHelpKey(juce::KeyPress::F1Key, juce::ModifierKeys::commandModifier, 0);
 		const int softButtonKeys[] = {juce::KeyPress::F1Key, juce::KeyPress::F2Key, juce::KeyPress::F3Key,
 			juce::KeyPress::F4Key, juce::KeyPress::F5Key, juce::KeyPress::F6Key};
@@ -85,7 +87,7 @@ namespace jadeJucePlugin
 		{
 			using Key = juce::KeyPress;
 			return _key.isValid() && _key != readDisplayKey && _key != readParameterKey && _key != keyHelpKey
-				&& _key != readSoftButtonsKey && softButtonQuerySlot(_key) < 0
+				&& _key != readSoftButtonsKey && _key != readPanelLightsKey && softButtonQuerySlot(_key) < 0
 				&& !_key.isKeyCode(Key::tabKey) && !_key.isKeyCode(Key::escapeKey)
 				&& !_key.isKeyCode(Key::returnKey) && !_key.isKeyCode(Key::spaceKey);
 		}
@@ -275,6 +277,7 @@ namespace jadeJucePlugin
 				showStatus("Choose a panel control. Read Display is Control Shift D. "
 					"Read Selected Parameter is Control Shift P. "
 					"Query a soft button with Control Shift F1 through F6, or all with Control Shift S. "
+					"Read Panel Lights is " + readPanelLightsKey.getTextDescription() + ". "
 					"Key Help is Control F1.");
 				setSize(550, 215);
 			}
@@ -374,6 +377,26 @@ namespace jadeJucePlugin
 			}
 			return spokenRows.joinIntoString(". ");
 		}
+
+		juce::String displayHeading(const juce::String& _display)
+		{
+			const auto rows = juce::StringArray::fromLines(_display);
+			if (rows[1].trim() == "Utility")
+				return "Utility";
+
+			const auto top = rows[0].trim();
+			// The top row groups the heading, subpage and live status in columns.
+			const auto firstGap = top.indexOf("  ");
+			if (firstGap < 0)
+				return top;
+
+			const auto context = top.substring(firstGap).trimStart();
+			const auto subpage = context.upToFirstOccurrenceOf("  ", false, false);
+			auto heading = top.substring(0, firstGap);
+			if (subpage == "Play")
+				heading = heading.upToFirstOccurrenceOf(" [", false, false);
+			return (heading + " " + subpage).trim();
+		}
 	}
 
 	class AccessiblePanel::Speech
@@ -382,8 +405,16 @@ namespace jadeJucePlugin
 #if JADE_USE_PRISM
 		Speech()
 		{
-			const auto module = juce::File::getSpecialLocation(juce::File::currentExecutableFile);
-			if (!m_prism.open(module.getSiblingFile("prism.dll").getFullPathName()))
+			const auto modulePath = synthLib::getModuleFilePath();
+			if (modulePath.empty())
+				return;
+			const auto moduleDirectory = juce::File(juce::String(modulePath)).getParentDirectory();
+#if JUCE_MAC
+			const auto library = moduleDirectory.getSiblingFile("Frameworks").getChildFile("libprism.dylib");
+#else
+			const auto library = moduleDirectory.getChildFile("prism.dll");
+#endif
+			if (!m_prism.open(library.getFullPathName()))
 				return;
 			const auto init = load<decltype(&prism_init)>("prism_init");
 			m_shutdown = load<decltype(m_shutdown)>("prism_shutdown");
@@ -496,6 +527,10 @@ namespace jadeJucePlugin
 			control->addKeyListener(this);
 
 		m_stateListener = m_controller.evStateUpdated.addListener([this] { refreshSoundName(); });
+		m_ledListener.set(m_controller.getSysexRemote().evLedsChanged, [this](const uint32_t _bitmap)
+		{
+			m_panelLights = _bitmap;
+		});
 		m_displayListener.set(m_controller.getSysexRemote().evLcdTextChanged, [this](const std::string& _text)
 		{
 			const auto text = _text.empty() ? juce::String("No readable text on the display.") : juce::String(_text);
@@ -508,9 +543,9 @@ namespace jadeJucePlugin
 		});
 		m_selectionListener.set(m_controller.getSysexRemote().evSelectedParameterChanged, [this](const jadeLib::ParameterSelection& _selection)
 		{
+			m_parameterSelection = _selection;
 			m_selectedParameter = parameterSpeech(m_controller, _selection);
-			if (m_announceSelection)
-				deferPanelAnnouncement();
+			deferPanelAnnouncement();
 			if (isTimerRunning(readSelection) && m_selectedParameter.containsChar(','))
 			{
 				stopTimer(readSelection);
@@ -598,17 +633,17 @@ namespace jadeJucePlugin
 		stopTimer(readSelection);
 		using Button = jadeLib::Button;
 		const auto button = static_cast<Button>(_index);
-		const bool cursor = button == Button::CursorUp || button == Button::CursorDown
-			|| button == Button::CursorLeft || button == Button::CursorRight;
+		const bool valueButton = button == Button::Inc || button == Button::Dec;
 		if (!isTimerRunning(announceDisplay))
 		{
-			m_displayBeforePress = m_displayText.getText();
+			m_headingBeforePress = displayHeading(m_displayText.getText());
 			m_soundBeforePress = m_soundName.getText();
 			m_selectionBeforePress = m_selectedParameter;
-			m_announceSelection = cursor && m_selectionBeforePress.isNotEmpty();
+			m_parameterBeforePress = m_parameterSelection;
+			m_valueAdjustment = valueButton;
 		}
 		else
-			m_announceSelection = m_announceSelection && cursor;
+			m_valueAdjustment = m_valueAdjustment && valueButton;
 		const bool modeChange = button == Button::Perform || button == Button::Patch || button == Button::Rhythm;
 		m_announcementDeadline = juce::Time::getMillisecondCounterHiRes() + (modeChange ? 1500 : 850);
 		startTimer(announceDisplay, modeChange ? 850 : 320);
@@ -740,6 +775,8 @@ namespace jadeJucePlugin
 				action = "Read Selected Parameter";
 			else if (_key == readSoftButtonsKey)
 				action = "Read All Soft Buttons";
+			else if (_key == readPanelLightsKey)
+				action = "Read Panel Lights";
 			else if (querySlot >= 0)
 				action = "Query " + describeSoftButton(softButtonLabels(m_displayText.getText()), static_cast<size_t>(querySlot));
 			else if (match != m_shortcuts.end())
@@ -773,6 +810,11 @@ namespace jadeJucePlugin
 			readDisplay();
 			return true;
 		}
+		if (_key == readPanelLightsKey)
+		{
+			readPanelLights();
+			return true;
+		}
 		if (_key == readParameterKey)
 		{
 			stopTimer(announceDisplay);
@@ -799,6 +841,55 @@ namespace jadeJucePlugin
 		return true;
 	}
 
+	void AccessiblePanel::readPanelLights()
+	{
+		stopTimer(announceDisplay);
+		stopTimer(readSelection);
+		if (!m_panelLights)
+		{
+			speakDisplay("Panel lights are not available yet.");
+			return;
+		}
+
+		using Led = jadeLib::Led;
+		const auto lit = [bitmap = *m_panelLights](Led _led)
+		{
+			return (bitmap & (1u << static_cast<unsigned>(_led))) != 0;
+		};
+		const char* const labels[] = {"Performance", "Patch", "Rhythm", "System", "Effects",
+			"Undo", "User Internal", "User Card", "Preset A", "Preset B"};
+		static_assert(std::size(labels) == static_cast<size_t>(Led::Part1));
+		juce::StringArray summary;
+		for (size_t i = 0; i < std::size(labels); ++i)
+			if (lit(static_cast<Led>(i)))
+				summary.add(labels[i]);
+
+		if (lit(Led::Patch))
+		{
+			juce::StringArray enabled, selected;
+			for (unsigned i = 0; i < 4; ++i)
+			{
+				const auto tone = juce::String::charToString(static_cast<juce::juce_wchar>('A' + i));
+				if (lit(static_cast<Led>(static_cast<unsigned>(Led::Part1) + i)))
+					enabled.add(tone);
+				if (lit(static_cast<Led>(static_cast<unsigned>(Led::Part5) + i)))
+					selected.add(tone);
+			}
+			summary.add(enabled.isEmpty() ? "No tones enabled" : "Tones enabled: " + enabled.joinIntoString(", "));
+			summary.add(selected.isEmpty() ? "No tones selected" : "Tones selected: " + selected.joinIntoString(", "));
+		}
+		else
+		{
+			juce::StringArray parts;
+			for (unsigned i = 0; i < 8; ++i)
+				if (lit(static_cast<Led>(static_cast<unsigned>(Led::Part1) + i)))
+					parts.add(juce::String(i + 1));
+			if (!parts.isEmpty())
+				summary.add("Part lights: " + parts.joinIntoString(", "));
+		}
+		speakDisplay(summary.isEmpty() ? "No panel lights lit." : summary.joinIntoString(". "));
+	}
+
 	void AccessiblePanel::readDisplay()
 	{
 		stopTimer(announceDisplay);
@@ -820,33 +911,29 @@ namespace jadeJucePlugin
 		if (!hasKeyboardFocus(true))
 			return;
 
-		if (m_announceSelection && m_selectedParameter.isNotEmpty())
-		{
-			if (m_selectedParameter != m_selectionBeforePress)
-				speakDisplay(m_selectedParameter.containsChar(',') ? m_selectedParameter
-					: m_selectedParameter + ", value unavailable.");
-			return;
-		}
-
-		const auto display = m_displayText.getText();
-		const auto previousRows = juce::StringArray::fromLines(m_displayBeforePress);
-		const auto currentRows = juce::StringArray::fromLines(display);
-		juce::StringArray changedRows;
-		if (!currentRows.isEmpty() && currentRows[0] == previousRows[0])
-		{
-			for (int row = 1; row < currentRows.size(); ++row)
-			{
-				if (currentRows[row].isNotEmpty() && currentRows[row] != previousRows[row])
-					changedRows.add(currentRows[row]);
-			}
-		}
+		const auto heading = displayHeading(m_displayText.getText());
+		const bool pageChanged = heading.isNotEmpty() && heading != m_headingBeforePress;
 		const auto sound = m_soundName.getText();
 		const bool soundChanged = sound != m_soundBeforePress && sound != "Sound name unavailable";
-		if (changedRows.isEmpty() && (display != m_displayBeforePress || !soundChanged))
-			changedRows.add(display);
-		if (soundChanged)
-			changedRows.insert(0, "Current sound: " + sound);
-		speakDisplay(changedRows.joinIntoString("\n"));
+		juce::StringArray summary;
+		if (pageChanged)
+			summary.add(heading);
+		if (m_selectedParameter.isNotEmpty() && (pageChanged || m_selectedParameter != m_selectionBeforePress))
+		{
+			const bool sameParameter = m_parameterSelection.record == m_parameterBeforePress.record
+				&& m_parameterSelection.index == m_parameterBeforePress.index;
+			if (m_valueAdjustment && !pageChanged && sameParameter && m_selectionBeforePress.isNotEmpty())
+			{
+				if (!m_parameterSelection.value.empty())
+					summary.add(juce::String(m_parameterSelection.value));
+			}
+			else
+				summary.add(m_selectedParameter);
+		}
+		else if (soundChanged)
+			summary.add("Current sound: " + sound);
+		if (!summary.isEmpty())
+			speakDisplay(summary.joinIntoString(". "));
 	}
 
 	void AccessiblePanel::speakDisplay(const juce::String& _text)

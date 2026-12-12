@@ -44,8 +44,13 @@ juce_add_binary_data(jadeJucePlugin_BinaryData SOURCES ${ASSETS} ${ASSETS_SKINS}
 createJucePluginWithFX(jadeJucePlugin "Jade" "Tjad" "Tjaf" jadeJucePlugin_BinaryData jadeLib jadeLib/device.h jadeLib::Device)
 
 set(gearmulator_JADE_PRISM_SDK "" CACHE PATH "Prism 0.18.4 SDK directory for direct Jade display speech")
-if(WIN32 AND gearmulator_JADE_PRISM_SDK)
+if((WIN32 OR APPLE) AND gearmulator_JADE_PRISM_SDK)
 	find_path(JADE_PRISM_INCLUDE prism.h PATHS "${gearmulator_JADE_PRISM_SDK}/include" NO_DEFAULT_PATH REQUIRED)
 	target_include_directories(jadeJucePlugin PRIVATE "${JADE_PRISM_INCLUDE}")
 	target_compile_definitions(jadeJucePlugin PRIVATE JADE_USE_PRISM=1)
+endif()
+
+option(gearmulator_JADE_ACCESSIBLE_PREVIEW "Open the accessible Jade panel by default" OFF)
+if(gearmulator_JADE_ACCESSIBLE_PREVIEW)
+	target_compile_definitions(jadeJucePlugin PRIVATE JADE_ACCESSIBLE_PREVIEW=1)
 endif()
