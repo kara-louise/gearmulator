@@ -14,6 +14,7 @@ This is a test build of The Usual Suspects’ JD-990 emulator with an accessible
 - Open Jade and press Tab before using any VoiceOver commands to move focus. Check whether controls are reachable immediately and whether Current Sound includes the patch name.
 - With focus in the panel, press Command+Shift+D to read the display. Try moving the cursor or changing a setting and listen for automatic feedback.
 - Press Command+Shift+S to read all six soft-button labels, or Command+Shift+F1 through F6 for one label. On some keyboards you may need to hold Fn for the function keys.
+- Press Command+Shift+L to read the panel lights. In Patch mode, toggle a tone switch and check that the reported enabled tones change.
 - On a Patch, Performance, Rhythm or System edit page, select a parameter. Compare J and Command+Shift+P. Both should read the same label and value.
 - Play a few notes. If using REAPER with OSARA, try focusing the plug-in editor from the FX chain, then repeat the display and soft-button checks.
 

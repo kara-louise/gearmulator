@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +68,7 @@ jobs:
           git rev-parse HEAD > "$stage/Source commit.txt"
           ditto -c -k --sequesterRsrc --keepParent "$stage" "$RUNNER_TEMP/Jade-macOS.zip"
           unzip -tq "$RUNNER_TEMP/Jade-macOS.zip"
-          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/Jade-macOS.zip" \
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/Jade-macOS.zip" \
             -out "$RUNNER_TEMP/Jade-macOS.cms" .github/jade-preview-recipient.pem
       - uses: actions/upload-artifact@v4
         with:

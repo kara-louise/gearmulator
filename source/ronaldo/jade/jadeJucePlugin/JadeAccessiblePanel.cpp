@@ -20,6 +20,7 @@ namespace jadeJucePlugin
 		const juce::KeyPress readDisplayKey('D', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress readParameterKey('P', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress readSoftButtonsKey('S', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
+		const juce::KeyPress readPanelLightsKey('L', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0);
 		const juce::KeyPress keyHelpKey(juce::KeyPress::F1Key, juce::ModifierKeys::commandModifier, 0);
 		const int softButtonKeys[] = {juce::KeyPress::F1Key, juce::KeyPress::F2Key, juce::KeyPress::F3Key,
 			juce::KeyPress::F4Key, juce::KeyPress::F5Key, juce::KeyPress::F6Key};
@@ -86,7 +87,7 @@ namespace jadeJucePlugin
 		{
 			using Key = juce::KeyPress;
 			return _key.isValid() && _key != readDisplayKey && _key != readParameterKey && _key != keyHelpKey
-				&& _key != readSoftButtonsKey && softButtonQuerySlot(_key) < 0
+				&& _key != readSoftButtonsKey && _key != readPanelLightsKey && softButtonQuerySlot(_key) < 0
 				&& !_key.isKeyCode(Key::tabKey) && !_key.isKeyCode(Key::escapeKey)
 				&& !_key.isKeyCode(Key::returnKey) && !_key.isKeyCode(Key::spaceKey);
 		}
@@ -276,6 +277,7 @@ namespace jadeJucePlugin
 				showStatus("Choose a panel control. Read Display is Control Shift D. "
 					"Read Selected Parameter is Control Shift P. "
 					"Query a soft button with Control Shift F1 through F6, or all with Control Shift S. "
+					"Read Panel Lights is " + readPanelLightsKey.getTextDescription() + ". "
 					"Key Help is Control F1.");
 				setSize(550, 215);
 			}
@@ -505,6 +507,10 @@ namespace jadeJucePlugin
 			control->addKeyListener(this);
 
 		m_stateListener = m_controller.evStateUpdated.addListener([this] { refreshSoundName(); });
+		m_ledListener.set(m_controller.getSysexRemote().evLedsChanged, [this](const uint32_t _bitmap)
+		{
+			m_panelLights = _bitmap;
+		});
 		m_displayListener.set(m_controller.getSysexRemote().evLcdTextChanged, [this](const std::string& _text)
 		{
 			const auto text = _text.empty() ? juce::String("No readable text on the display.") : juce::String(_text);
@@ -749,6 +755,8 @@ namespace jadeJucePlugin
 				action = "Read Selected Parameter";
 			else if (_key == readSoftButtonsKey)
 				action = "Read All Soft Buttons";
+			else if (_key == readPanelLightsKey)
+				action = "Read Panel Lights";
 			else if (querySlot >= 0)
 				action = "Query " + describeSoftButton(softButtonLabels(m_displayText.getText()), static_cast<size_t>(querySlot));
 			else if (match != m_shortcuts.end())
@@ -782,6 +790,11 @@ namespace jadeJucePlugin
 			readDisplay();
 			return true;
 		}
+		if (_key == readPanelLightsKey)
+		{
+			readPanelLights();
+			return true;
+		}
 		if (_key == readParameterKey)
 		{
 			stopTimer(announceDisplay);
@@ -806,6 +819,55 @@ namespace jadeJucePlugin
 			startTimer(watchShortcutKeys, 20);
 		}
 		return true;
+	}
+
+	void AccessiblePanel::readPanelLights()
+	{
+		stopTimer(announceDisplay);
+		stopTimer(readSelection);
+		if (!m_panelLights)
+		{
+			speakDisplay("Panel lights are not available yet.");
+			return;
+		}
+
+		using Led = jadeLib::Led;
+		const auto lit = [bitmap = *m_panelLights](Led _led)
+		{
+			return (bitmap & (1u << static_cast<unsigned>(_led))) != 0;
+		};
+		const char* const labels[] = {"Performance", "Patch", "Rhythm", "System", "Effects",
+			"Undo", "User Internal", "User Card", "Preset A", "Preset B"};
+		static_assert(std::size(labels) == static_cast<size_t>(Led::Part1));
+		juce::StringArray summary;
+		for (size_t i = 0; i < std::size(labels); ++i)
+			if (lit(static_cast<Led>(i)))
+				summary.add(labels[i]);
+
+		if (lit(Led::Patch))
+		{
+			juce::StringArray enabled, selected;
+			for (unsigned i = 0; i < 4; ++i)
+			{
+				const auto tone = juce::String::charToString(static_cast<juce::juce_wchar>('A' + i));
+				if (lit(static_cast<Led>(static_cast<unsigned>(Led::Part1) + i)))
+					enabled.add(tone);
+				if (lit(static_cast<Led>(static_cast<unsigned>(Led::Part5) + i)))
+					selected.add(tone);
+			}
+			summary.add(enabled.isEmpty() ? "No tones enabled" : "Tones enabled: " + enabled.joinIntoString(", "));
+			summary.add(selected.isEmpty() ? "No tones selected" : "Tones selected: " + selected.joinIntoString(", "));
+		}
+		else
+		{
+			juce::StringArray parts;
+			for (unsigned i = 0; i < 8; ++i)
+				if (lit(static_cast<Led>(static_cast<unsigned>(Led::Part1) + i)))
+					parts.add(juce::String(i + 1));
+			if (!parts.isEmpty())
+				summary.add("Part lights: " + parts.joinIntoString(", "));
+		}
+		speakDisplay(summary.isEmpty() ? "No panel lights lit." : summary.joinIntoString(". "));
 	}
 
 	void AccessiblePanel::readDisplay()

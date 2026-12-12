@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -28,6 +29,7 @@ namespace jadeJucePlugin
 		void refreshSoundName();
 		bool keyPressed(const juce::KeyPress& _key, juce::Component* _origin) override;
 		void readDisplay();
+		void readPanelLights();
 		void speakDisplay(const juce::String& _text);
 		void deferPanelAnnouncement();
 		void announcePanelChange();
@@ -64,6 +66,8 @@ namespace jadeJucePlugin
 		bool m_helpKeyDown = false;
 		baseLib::Event<>::ListenerId m_stateListener;
 		baseLib::EventListener<std::string> m_displayListener;
+		baseLib::EventListener<uint32_t> m_ledListener;
+		std::optional<uint32_t> m_panelLights;
 		baseLib::EventListener<jadeLib::ParameterSelection> m_selectionListener;
 		juce::String m_selectedParameter;
 		juce::String m_selectionBeforePress;
