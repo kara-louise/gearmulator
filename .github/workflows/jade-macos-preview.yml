@@ -39,7 +39,7 @@ jobs:
             -Dgearmulator_BUILD_JUCEPLUGIN_VST3=ON -Dgearmulator_BUILD_JUCEPLUGIN_Standalone=ON \
             -Dgearmulator_JADE_ACCESSIBLE_PREVIEW=ON \
             "-Dgearmulator_JADE_PRISM_SDK=$PWD/prism-sdk/dynamic/release" "${options[@]}"
-          cmake --build build --target jadeJucePlugin_VST3 jadeJucePlugin_Standalone --parallel 3
+          cmake --build build --target jadeJucePlugin_VST3 jadeJucePlugin_Standalone --parallel 4
       - name: Assemble and verify preview
         run: |
           stage="$RUNNER_TEMP/Jade accessibility preview"
@@ -58,8 +58,11 @@ jobs:
             cp -L prism-sdk/dynamic/release/lib/libprism.dylib "$prism"
             test -f "$bundle/Contents/Info.plist"
             executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
-            lipo -verify_arch arm64 x86_64 "$bundle/Contents/MacOS/$executable"
-            lipo -verify_arch arm64 x86_64 "$prism"
+            for binary in "$bundle/Contents/MacOS/$executable" "$prism"; do
+              architectures="$(lipo -archs "$binary")"
+              echo "$binary: $architectures"
+              [[ " $architectures " == *" arm64 "* && " $architectures " == *" x86_64 "* ]]
+            done
             otool -L "$prism"
             codesign --force --sign - "$prism"
             codesign --force --sign - "$bundle"
