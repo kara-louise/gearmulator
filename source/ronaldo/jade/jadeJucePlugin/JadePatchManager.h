@@ -48,6 +48,11 @@ namespace jadeJucePlugin
 		// patch DB hasn't produced that search yet - retry later).
 		bool selectFirstInternalPatch();
 
+		std::shared_ptr<pluginLib::patchDB::Search> getBrowserSearch(const pluginLib::patchDB::DataSource& _source)
+		{
+			return getSearch(getSearchHandle(_source, false));
+		}
+
 	private:
 		// Re-point the browser after a play-mode change. Each mode browses a
 		// different KIND of record, so the selection is per-mode; what the unit

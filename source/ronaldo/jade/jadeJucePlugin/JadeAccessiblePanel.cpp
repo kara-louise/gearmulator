@@ -1,6 +1,8 @@
 #include "JadeAccessiblePanel.h"
 #include "JadeAudioMidiSettings.h"
+#include "JadePatchManager.h"
 #include "JadeProcessor.h"
+#include "jucePluginLib/patchdb/search.h"
 
 #include "jadeLib/jadeSysex.h"
 #include "synthLib/os.h"
@@ -366,6 +368,205 @@ namespace jadeJucePlugin
 			bool m_capturing = false;
 		};
 
+		class BrowserComboBox final : public juce::ComboBox
+		{
+			struct SelectedValue final : juce::AccessibilityTextValueInterface
+			{
+				explicit SelectedValue(const juce::ComboBox& _box) : box(_box) {}
+				bool isReadOnly() const override { return true; }
+				juce::String getCurrentValueAsString() const override { return box.getText(); }
+				void setValueAsString(const juce::String&) override {}
+				const juce::ComboBox& box;
+			};
+
+			class Handler final : public juce::AccessibilityHandler
+			{
+			public:
+				explicit Handler(BrowserComboBox& _box)
+					: juce::AccessibilityHandler(_box, juce::AccessibilityRole::comboBox,
+						juce::AccessibilityActions()
+							.addAction(juce::AccessibilityActionType::press, [&_box] { _box.showPopup(); })
+							.addAction(juce::AccessibilityActionType::showMenu, [&_box] { _box.showPopup(); }),
+						{std::make_unique<SelectedValue>(_box)}),
+					  m_box(_box)
+				{
+				}
+
+				juce::AccessibleState getCurrentState() const override
+				{
+					const auto state = juce::AccessibilityHandler::getCurrentState().withExpandable();
+					return m_box.isPopupActive() ? state.withExpanded() : state.withCollapsed();
+				}
+
+			private:
+				BrowserComboBox& m_box;
+			};
+
+			std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+			{
+				// Use the component title as the label and the selection as its value.
+				return std::make_unique<Handler>(*this);
+			}
+		};
+
+		class AccessiblePatchBrowser final : public juce::Component, private juce::Timer
+		{
+		public:
+			using Source = pluginLib::patchDB::DataSourceNodePtr;
+			using Search = pluginLib::patchDB::Search;
+			using Patch = pluginLib::patchDB::PatchPtr;
+
+			AccessiblePatchBrowser(std::vector<Source> _sources,
+				std::function<std::shared_ptr<Search>(const Source&)> _search,
+				std::function<bool(const Patch&, pluginLib::patchDB::SearchHandle)> _load,
+				std::function<void(const juce::String&)> _speak)
+				: m_sources(std::move(_sources)), m_search(std::move(_search)),
+				  m_loadPatch(std::move(_load)), m_speak(std::move(_speak))
+			{
+				m_bank.setTitle("Patch source");
+				m_filter.setTitle("Search patch names");
+				m_filter.setTextToShowWhenEmpty("Search patch names", juce::Colours::grey);
+				m_patch.setTitle("Patch");
+				m_bank.setTextWhenNothingSelected("Choose a patch source");
+				m_patch.setTextWhenNothingSelected("Choose a patch");
+				for (size_t i = 0; i < m_sources.size(); ++i)
+					m_bank.addItem(juce::String(m_sources[i]->name), static_cast<int>(i + 1));
+
+				int order = 1;
+				for (auto* control : std::array<juce::Component*, 5>{&m_bank, &m_filter, &m_patch, &m_load, &m_close})
+				{
+					control->setExplicitFocusOrder(order++);
+					addAndMakeVisible(control);
+				}
+				m_status.setAccessible(false);
+				addAndMakeVisible(m_status);
+				m_bank.onChange = [this] { changeBank(); };
+				m_filter.onTextChange = [this] { refreshPatches(); };
+				m_patch.onChange = [this] { m_load.setEnabled(m_patch.getSelectedItemIndex() >= 0); };
+				m_load.onClick = [this]
+				{
+					const auto index = m_patch.getSelectedItemIndex();
+					if (index < 0 || !m_results)
+						return;
+					if (m_loadPatch(m_visiblePatches[static_cast<size_t>(index)], m_results->handle))
+						close();
+					else
+						setStatus("Could not load the selected patch.");
+				};
+				m_close.onClick = [this] { close(); };
+				if (!m_sources.empty())
+					m_bank.setSelectedItemIndex(0, juce::dontSendNotification);
+				changeBank();
+				setSize(560, 226);
+			}
+
+			void focusSource()
+			{
+				m_bank.grabKeyboardFocus();
+				if (m_lastResultCount != 0)
+					announceStatus();
+			}
+
+			void resized() override
+			{
+				auto area = getLocalBounds().reduced(12);
+				for (auto* row : std::array<juce::Component*, 4>{&m_bank, &m_filter, &m_patch, &m_status})
+				{
+					row->setBounds(area.removeFromTop(30));
+					area.removeFromTop(8);
+				}
+				m_load.setBounds(area.removeFromLeft(120).removeFromTop(32));
+				area.removeFromLeft(8);
+				m_close.setBounds(area.removeFromLeft(100).removeFromTop(32));
+			}
+
+		private:
+			void close()
+			{
+				if (auto* window = findParentComponentOfClass<juce::DialogWindow>())
+					window->exitModalState(0);
+			}
+
+			void setStatus(const juce::String& _message)
+			{
+				if (m_status.getText() == _message)
+					return;
+				m_status.setText(_message, juce::dontSendNotification);
+				if (isShowing())
+					announceStatus();
+			}
+
+			void announceStatus()
+			{
+				const auto text = m_status.getText();
+				if (text == m_lastAnnouncement)
+					return;
+				m_lastAnnouncement = text;
+				m_speak(text);
+			}
+
+			void changeBank()
+			{
+				const auto index = m_bank.getSelectedItemIndex();
+				m_results = index < 0 ? nullptr : m_search(m_sources[static_cast<size_t>(index)]);
+				refreshPatches();
+				startTimer(250);
+			}
+
+			void timerCallback() override
+			{
+				if (m_results && m_results->getResultSize() != m_lastResultCount)
+					refreshPatches();
+			}
+
+			void refreshPatches()
+			{
+				m_patch.clear(juce::dontSendNotification);
+				m_visiblePatches.clear();
+				m_load.setEnabled(false);
+				if (!m_results)
+				{
+					setStatus("No patch source is available.");
+					return;
+				}
+
+				const auto filter = m_filter.getText().trim();
+				{
+					std::shared_lock lock(m_results->resultsMutex);
+					m_lastResultCount = m_results->results.size();
+					for (const auto& patch : m_results->results)
+						if (juce::String(patch->name).containsIgnoreCase(filter) || filter.isEmpty())
+							m_visiblePatches.push_back(patch);
+				}
+				pluginLib::patchDB::DataSource::sortByProgram(m_visiblePatches);
+				for (size_t i = 0; i < m_visiblePatches.size(); ++i)
+				{
+					const auto name = juce::String(m_visiblePatches[i]->name).trim();
+					m_patch.addItem(name.isEmpty() ? juce::String("Unnamed patch") : name, static_cast<int>(i + 1));
+				}
+				const auto count = static_cast<int>(m_visiblePatches.size());
+				setStatus(juce::String(count) + (count == 1 ? " match" : " matches"));
+				if (count > 0)
+				{
+					m_patch.setSelectedItemIndex(0, juce::dontSendNotification);
+					m_load.setEnabled(true);
+				}
+			}
+
+			std::vector<Source> m_sources;
+			std::function<std::shared_ptr<Search>(const Source&)> m_search;
+			std::function<bool(const Patch&, pluginLib::patchDB::SearchHandle)> m_loadPatch;
+			std::function<void(const juce::String&)> m_speak;
+			juce::String m_lastAnnouncement;
+			std::shared_ptr<Search> m_results;
+			std::vector<Patch> m_visiblePatches;
+			size_t m_lastResultCount = 0;
+			BrowserComboBox m_bank, m_patch;
+			juce::TextEditor m_filter;
+			juce::Label m_status;
+			juce::TextButton m_load{"Load Patch"}, m_close{"Close"};
+		};
+
 		juce::String spokenDisplayText(const juce::String& _text)
 		{
 			juce::StringArray spokenRows;
@@ -445,8 +646,9 @@ namespace jadeJucePlugin
 				m_free(m_backend);
 			m_backend = backend;
 
-			constexpr auto speechBackends = PRISM_BACKEND_IS_SCREEN_READER | PRISM_BACKEND_IS_SPEECH_ENGINE;
-			return (m_features(backend) & speechBackends) != 0 && m_output(backend, _text.toRawUTF8(), true) == PRISM_OK;
+			constexpr auto activeScreenReader = PRISM_BACKEND_IS_SCREEN_READER | PRISM_BACKEND_IS_SUPPORTED_AT_RUNTIME;
+			return (m_features(backend) & activeScreenReader) == activeScreenReader
+				&& m_output(backend, _text.toRawUTF8(), true) == PRISM_OK;
 		}
 
 	private:
@@ -494,18 +696,28 @@ namespace jadeJucePlugin
 		m_keyboardSettings.setExplicitFocusOrder(4);
 		m_keyboardSettings.onClick = [this] { showKeyboardSettings(); };
 		addAndMakeVisible(m_keyboardSettings);
+		m_srjvSlot.setExplicitFocusOrder(5);
+		m_pcmSlot.setExplicitFocusOrder(6);
+		m_patchBrowser.setExplicitFocusOrder(7);
+		m_srjvSlot.onClick = [this] { chooseExpansion(true); };
+		m_pcmSlot.onClick = [this] { chooseExpansion(false); };
+		m_patchBrowser.onClick = [this] { showPatchBrowser(); };
+		addAndMakeVisible(m_srjvSlot);
+		addAndMakeVisible(m_pcmSlot);
+		addAndMakeVisible(m_patchBrowser);
+		refreshExpansionSlots();
 		m_displayText.setTitle("Display text");
 		m_displayText.setReadOnly(true);
 		m_displayText.setMultiLine(true);
 		m_displayText.setCaretVisible(true);
-		m_displayText.setExplicitFocusOrder(5 + static_cast<int>(m_buttons.size()));
+		m_displayText.setWantsKeyboardFocus(false);
 		addAndMakeVisible(m_displayText);
 		for (size_t i = 0; i < m_buttons.size(); ++i)
 		{
 			auto& button = m_buttons[i];
 			button.setButtonText(buttonNames[i]);
 			button.setWantsKeyboardFocus(true);
-			button.setExplicitFocusOrder(static_cast<int>(i) + 5);
+			button.setExplicitFocusOrder(static_cast<int>(i) + 8);
 			const auto saved = juce::KeyPress::createFromDescription(m_config.getValue(shortcutProperty(i)));
 			if (isAssignable(saved))
 				m_shortcuts[i] = saved;
@@ -522,11 +734,15 @@ namespace jadeJucePlugin
 			button.addKeyListener(this);
 			addAndMakeVisible(button);
 		}
-		for (auto* control : std::array<juce::Component*, 5>{
-			&m_soundName, &m_audioMidiSettings, &m_readDisplay, &m_keyboardSettings, &m_displayText})
+		for (auto* control : std::array<juce::Component*, 8>{
+			&m_soundName, &m_audioMidiSettings, &m_readDisplay, &m_keyboardSettings, &m_srjvSlot, &m_pcmSlot, &m_patchBrowser, &m_displayText})
 			control->addKeyListener(this);
 
-		m_stateListener = m_controller.evStateUpdated.addListener([this] { refreshSoundName(); });
+		m_stateListener = m_controller.evStateUpdated.addListener([this]
+		{
+			refreshSoundName();
+			refreshExpansionSlots();
+		});
 		m_ledListener.set(m_controller.getSysexRemote().evLedsChanged, [this](const uint32_t _bitmap)
 		{
 			m_panelLights = _bitmap;
@@ -555,7 +771,7 @@ namespace jadeJucePlugin
 		});
 		refreshSoundName();
 		m_controller.syncEditor();
-		setSize(720, 420);
+		setSize(720, 460);
 	}
 
 	AccessiblePanel::~AccessiblePanel()
@@ -733,6 +949,52 @@ namespace jadeJucePlugin
 		settings->focusActions();
 	}
 
+	void AccessiblePanel::showPatchBrowser()
+	{
+		auto& jade = static_cast<AudioPluginAudioProcessor&>(*getAudioProcessor());
+		auto* manager = static_cast<PatchManager*>(jade.getPatchManager());
+		std::vector<AccessiblePatchBrowser::Source> sources;
+		manager->getDataSources(sources);
+		std::erase_if(sources, [](const auto& _source) { return _source->name.empty(); });
+		if (sources.empty())
+		{
+			speakDisplay("Patch sources are not available yet.");
+			return;
+		}
+		std::sort(sources.begin(), sources.end(), [](const auto& _a, const auto& _b)
+		{
+			return std::tie(_a->type, _a->bank, _a->name) < std::tie(_b->type, _b->bank, _b->name);
+		});
+
+		const auto panel = juce::Component::SafePointer<AccessiblePanel>(this);
+		auto* browser = new AccessiblePatchBrowser(std::move(sources),
+			[panel, manager](const auto& _source) { return panel ? manager->getBrowserSearch(*_source) : nullptr; },
+			[panel, manager](const auto& _patch, const auto _handle)
+			{
+				if (!panel || static_cast<const AudioPluginAudioProcessor&>(*panel->getAudioProcessor()).isRestoreSettling())
+					return false;
+				return manager->setSelectedPatch(_patch, _handle);
+			},
+			[panel](const juce::String& _text)
+			{
+				if (panel)
+					panel->speakDisplay(_text);
+			});
+		juce::DialogWindow::LaunchOptions options;
+		options.dialogTitle = "Jade Patch Browser";
+		options.content.setOwned(browser);
+		options.componentToCentreAround = &m_patchBrowser;
+		options.useNativeTitleBar = true;
+		options.resizable = false;
+		auto* window = options.launchAsync();
+		juce::ModalComponentManager::getInstance()->attachCallback(window, juce::ModalCallbackFunction::create([panel](int)
+		{
+			if (panel)
+				panel->m_patchBrowser.grabKeyboardFocus();
+		}));
+		browser->focusSource();
+	}
+
 	bool AccessiblePanel::keyPressed(const juce::KeyPress& _key, juce::Component* _origin)
 	{
 		using Key = juce::KeyPress;
@@ -890,6 +1152,48 @@ namespace jadeJucePlugin
 		speakDisplay(summary.isEmpty() ? "No panel lights lit." : summary.joinIntoString(". "));
 	}
 
+	void AccessiblePanel::refreshExpansionSlots()
+	{
+		const auto& processor = static_cast<const AudioPluginAudioProcessor&>(*getAudioProcessor());
+		const auto refresh = [](PanelButton& _button, const char* _label, const std::string& _name)
+		{
+			const auto title = juce::String(_label) + ": " + (_name == "none" ? juce::String("Empty") : juce::String(_name));
+			if (_button.getTitle() == title)
+				return;
+			_button.setTitle(title);
+			if (auto* handler = _button.getAccessibilityHandler())
+				handler->notifyAccessibilityEvent(juce::AccessibilityEvent::titleChanged);
+		};
+		refresh(m_srjvSlot, "Expansion board", processor.getSelectedSrjvCardName());
+		refresh(m_pcmSlot, "PCM card", processor.getSelectedPcmCardName());
+	}
+
+	void AccessiblePanel::chooseExpansion(const bool _srjv)
+	{
+		const auto& processor = static_cast<const AudioPluginAudioProcessor&>(*getAudioProcessor());
+		const auto& cards = _srjv ? processor.getSrjvCards() : processor.getPcmCards();
+		const auto selected = _srjv ? processor.getSelectedSrjvCard() : processor.getSelectedPcmCard();
+		auto& button = _srjv ? m_srjvSlot : m_pcmSlot;
+		juce::PopupMenu menu;
+		menu.addItem(1, "Empty", true, selected >= cards.size());
+		for (size_t i = 0; i < cards.size(); ++i)
+			menu.addItem(static_cast<int>(i) + 2, juce::String(cards[i].name), true, i == selected);
+		menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&button),
+			[safe = juce::Component::SafePointer<AccessiblePanel>(this), _srjv](int _item)
+			{
+				if (!safe || _item == 0)
+					return;
+				auto& jade = static_cast<AudioPluginAudioProcessor&>(*safe->getAudioProcessor());
+				const auto index = _item == 1 ? AudioPluginAudioProcessor::kNoCard : static_cast<uint32_t>(_item - 2);
+				const auto selected = _srjv ? jade.getSelectedSrjvCard() : jade.getSelectedPcmCard();
+				const bool fitted = index == selected || (_srjv ? jade.selectSrjvCard(index) : jade.selectPcmCard(index));
+				auto& slot = _srjv ? safe->m_srjvSlot : safe->m_pcmSlot;
+				safe->refreshExpansionSlots();
+				slot.grabKeyboardFocus();
+				safe->speakDisplay(fitted ? slot.getTitle() : juce::String("Could not change the expansion slot."));
+			});
+	}
+
 	void AccessiblePanel::readDisplay()
 	{
 		stopTimer(announceDisplay);
@@ -965,6 +1269,13 @@ namespace jadeJucePlugin
 			top.removeFromRight(8);
 		}
 		m_soundName.setBounds(top);
+		area.removeFromTop(8);
+		auto slots = area.removeFromTop(32);
+		m_srjvSlot.setBounds(slots.removeFromLeft(160));
+		slots.removeFromLeft(8);
+		m_pcmSlot.setBounds(slots.removeFromLeft(160));
+		slots.removeFromLeft(8);
+		m_patchBrowser.setBounds(slots.removeFromLeft(140));
 		area.removeFromTop(8);
 
 		constexpr int columns = 6;
