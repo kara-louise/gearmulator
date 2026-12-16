@@ -26,7 +26,10 @@ namespace jadeJucePlugin
 		void pressPanelButton(size_t _index);
 		void releaseShortcutButtons();
 		void showKeyboardSettings();
+		void showPatchBrowser();
 		void refreshSoundName();
+		void refreshExpansionSlots();
+		void chooseExpansion(bool _srjv);
 		bool keyPressed(const juce::KeyPress& _key, juce::Component* _origin) override;
 		void readDisplay();
 		void readPanelLights();
@@ -57,6 +60,9 @@ namespace jadeJucePlugin
 		PanelButton m_audioMidiSettings{"Audio and MIDI settings"};
 		PanelButton m_readDisplay{"Read Display"};
 		PanelButton m_keyboardSettings{"Keyboard shortcuts"};
+		PanelButton m_srjvSlot{"Expansion board"};
+		PanelButton m_pcmSlot{"PCM card"};
+		PanelButton m_patchBrowser{"Patch Browser"};
 		juce::TextEditor m_displayText;
 		std::array<PanelButton, static_cast<size_t>(jadeLib::Button::Count)> m_buttons;
 		std::array<bool, static_cast<size_t>(jadeLib::Button::Count)> m_pressed{};
